@@ -153,6 +153,10 @@ decklist. The earliest eliminations and wins come from a simplified simulation
 without opposition: it can raise the bracket when the deck is clearly fast, but a
 slow result proves nothing. With an API key, Claude can add an advisory opinion.
 
+The chat can run the same analysis on the last generated deck, one of your
+ManaBox decks or a list pasted in the conversation, and test cuts or additions
+(*« et sans Blood Moon ? »*).
+
 ## Requirements
 
 - Python 3.11+

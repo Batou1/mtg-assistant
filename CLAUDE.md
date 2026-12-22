@@ -142,6 +142,8 @@ decklist (texte, .txt, deck ManaBox, bouton d'un deck généré)
     tours supplémentaires, déni de terrains   → un plancher de bracket par critère
   → goldfish.simulate : tour de la 1re élimination / de la table → plancher de rythme
   → verdict = max des planchers, affiché critère par critère
+  → chat : outil `analyze_bracket` (dernier deck généré, y compris pendant le tour en
+    cours via `ctx["artifacts"]` ; deck ManaBox ; liste collée), artefact `bracket`
   → /bracket/opinion (à la demande) : second avis LLM, CONSULTATIF
 ```
 
