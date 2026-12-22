@@ -1,0 +1,17 @@
+{% if not opinion %}
+<p class="muted small">Claude n'a pas pu donner d'avis cette fois. Le verdict calculé ci-dessus reste valable.</p>
+{% else %}
+<p><strong>{{ opinion.name }} (bracket {{ opinion.bracket }})</strong>
+  {% if opinion.agrees %}<span class="badge ok">même conclusion</span>{% else %}<span class="badge warn">avis différent du calcul</span>{% endif %}
+</p>
+{% for p in opinion.summary|paragraphs %}<p>{{ p }}</p>{% endfor %}
+{% if opinion.lines %}
+<ul class="bracket-lines">
+  {% for l in opinion.lines %}
+  <li><strong>Tour {{ l.turn }}</strong>, {{ "toute la table" if l.kills_table else "un joueur" }} :
+    {{ l.cards|join(" + ") }}. {{ l.how }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+<p class="muted small">Estimation d'un modèle de langage. Les cartes citées sont bien dans ta liste, les tours ne sont pas vérifiés.</p>
+{% endif %}

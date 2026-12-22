@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}Bracket · MTG Assistant{% endblock %}
+{% block content %}
+
+{% set done = result and result.verdict %}
+
+{% if result and result.error %}<p class="notice warn">{{ result.error }}</p>{% endif %}
+
+{% if result and result.candidates %}
+<section class="card">
+  <h2>Qui est le commandant ?</h2>
+  <p class="muted">{% if deck %}L'export ManaBox de « {{ deck }} » ne le précise pas. Ton choix sera retenu pour ce deck.{% else %}La liste ne le précise pas.{% endif %} Choisis-en un, ou deux s'ils sont partenaires.</p>
+  <form method="post" action="/bracket">
+    {% if deck %}<input type="hidden" name="deck" value="{{ deck }}">{% else %}<input type="hidden" name="text" value="{{ text }}">{% endif %}
+    <div class="format-choices">
+      {% for name in result.candidates %}
+      <label class="format-choice"><input type="checkbox" name="commander" value="{{ name }}"> {{ name }}</label>
+      {% endfor %}
+    </div>
+    <p><button type="submit">Analyser</button></p>
+  </form>
+</section>
+{% endif %}
+
+{% if done %}
+{% set v = result.verdict %}
+<section class="card bracket-verdict">
+  <div class="bracket-number" aria-hidden="true">{{ v.bracket }}</div>
+  <div>
+    <h1>{% if v.at_least %}Au moins {% endif %}{{ v.name }} <span class="muted">(bracket {{ v.bracket }})</span></h1>
+    {% if result.commanders %}<p class="muted">{% if deck and deck != result.commanders|join(" et ") %}{{ deck }} · {% endif %}{{ result.commanders|join(" et ") }} · {{ result.total }} cartes</p>{% endif %}
+    {% if deck %}
+    <form method="post" action="/bracket"><input type="hidden" name="deck" value="{{ deck }}"><input type="hidden" name="forget" value="1">
+      <button type="submit" class="btn-outline small">Changer de commandant</button></form>
+    {% endif %}
+    {% if v.reasons %}
+    <ul class="bracket-reasons">
+      {% for c in v.reasons %}
+      <li><strong>{{ c.label }}</strong> : {{ c.found }}{% if c.cards %} ({{ c.cards|join(", ") }}){% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if v.bracket > 2 and not v.raised_by_pace %}
+    <p class="small muted">C'est ce qui empêche le deck de descendre en {{ brackets[v.bracket - 1].name }}.</p>
+    {% endif %}
+    {% else %}
+    <p>Aucune carte ni combo de ce deck ne dépasse les restrictions d'Exhibition et de Battlecruiser.</p>
+    {% endif %}
+    {% if v.raised_by_pace %}
+    <p class="notice warn small">Les cartes seules permettraient un bracket plus bas. C'est la vitesse simulée qui le relève : parles-en à la table plutôt que de t'y fier aveuglément.</p>
+    {% endif %}
+    {% if v.maybe_exhibition %}
+    <p class="small">Exhibition et Battlecruiser ont les mêmes restrictions de cartes. Annonce-le en Exhibition seulement si tu as sacrifié de la puissance pour un thème.</p>
+    {% endif %}
+    <p class="small muted">{{ v.expect }}</p>
+  </div>
+</section>
+
+{% for w in result.warnings %}<p class="notice warn small">{{ w }}</p>{% endfor %}
+{% if result.unrecognized %}<p class="notice warn small">Lignes non comprises : {{ result.unrecognized[:5]|join(" ; ") }}</p>{% endif %}
+
+<section class="card">
+  <h2>Critère par critère</h2>
+  <p class="muted small">Le bracket est le plus bas où toutes les lignes passent.</p>
+  <div class="bracket-scroll">
+  <table class="bracket-table">
+    <thead><tr><th>Critère</th><th>Ton deck</th>
+      {% for b, info in brackets.items() %}<th class="{{ 'is-verdict' if b == v.bracket }}">{{ info.name }}<span>bracket {{ b }}</span></th>{% endfor %}
+    </tr></thead>
+    <tbody>
+      {% for c in result.criteria %}
+      <tr>
+        <th scope="row">{{ c.label }}</th>
+        <td>{{ c.found }}{% if c.status == "check" %} <span class="badge warn">à vérifier</span>{% elif c.status == "unknown" %} <span class="badge warn">inconnu</span>{% endif %}</td>
+        {% for cell in c.cells %}
+        <td class="cell {{ 'is-verdict' if cell.bracket == v.bracket }} {{ 'pass' if cell.ok else ('fail' if cell.ok is not none else '') }}">
+          {% if cell.ok is none %}?{% elif cell.ok %}✓{% else %}✗{% endif %}<span>{{ cell.limit }}</span></td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <dl class="bracket-notes">
+    {% for c in result.criteria %}
+    <dt>{{ c.label }}</dt>
+    <dd>{{ c.rule }}{% if c.cards %}<br><strong>{{ c.cards|join(", ") }}</strong>{% endif %}{% if c.note %}<br>{{ c.note }}{% endif %}</dd>
+    {% endfor %}
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Éliminations et victoires au plus tôt</h2>
+  {% if result.pace %}
+  {% set p = result.pace %}
+  {% macro turn(t) %}{% if t %}tour {{ t }}{% else %}après le tour {{ p.max_turn }}{% endif %}{% endmacro %}
+  <div class="bracket-scroll">
+  <table class="bracket-table pace">
+    <thead><tr><th></th><th>Au plus tôt<span>1 partie sur 20</span></th><th>En médiane<span>1 partie sur 2</span></th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Un premier joueur éliminé</th><td>{{ turn(p.first_early) }}</td><td>{{ turn(p.first_median) }}</td></tr>
+      <tr><th scope="row">Toute la table éliminée</th><td>{{ turn(p.table_early) }}</td><td>{{ turn(p.table_median) }}</td></tr>
+    </tbody>
+  </table>
+  </div>
+  {% if p.causes %}<p class="small">Première élimination par : {% for c in p.causes %}{{ c.label }} ({{ c.share }} % des parties){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+  <p>Chances d'éliminer quelqu'un pendant la mise en place attendue :</p>
+  <ul class="bracket-setup">
+    {% for s in p.before_setup %}
+    <li class="{{ 'is-verdict' if s.bracket == v.bracket }}"><span>{{ s.name }}, d'ici le tour {{ s.turns }}</span>
+      <span class="bar"><span style="width: {{ s.share }}%"></span></span><span class="mono">{{ s.share }} %</span></li>
+    {% endfor %}
+  </ul>
+  <details>
+    <summary>Tour par tour</summary>
+    <div class="bracket-scroll">
+    <table class="bracket-table pace">
+      <thead><tr><th>D'ici le tour</th>{% for t in p.by_turn %}<th>{{ t.turn }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        <tr><th scope="row">Un joueur éliminé</th>{% for t in p.by_turn %}<td>{{ t.first }} %</td>{% endfor %}</tr>
+        <tr><th scope="row">Table éliminée</th>{% for t in p.by_turn %}<td>{{ t.table }} %</td>{% endfor %}</tr>
+      </tbody>
+    </table>
+    </div>
+  </details>
+  <p class="notice info small">{{ p.games }} parties simulées sans riposte adverse. Le modèle lit le mana, la force, les jetons, la pioche, les tuteurs et les combos, mais ignore les couleurs, les capacités activées et la plupart des synergies. Un résultat rapide est un vrai signal ; un résultat lent ne prouve pas que le deck est lent.</p>
+  {% else %}
+  <p class="muted">{{ (result.criteria|selectattr("key", "equalto", "pace")|first).note }}</p>
+  {% endif %}
+
+  <h3>Combos présentes dans la liste</h3>
+  {% if result.combos %}
+  <ul class="bracket-lines">
+    {% for c in result.combos[:12] %}
+    <li>
+      <strong>{{ c.cards|join(" + ") }}</strong>{% if c.templates %} + {{ c.templates|join(" + ") }}{% endif %}
+      {% if c.two_card %}<span class="badge warn">deux cartes</span>{% endif %}
+      {% if c.id %}<a class="small" href="https://commanderspellbook.com/combo/{{ c.id }}/" target="_blank" rel="noopener">détail</a>{% endif %}
+      <br><span class="small muted">{{ c.produces[:3]|join(", ") }}.
+      {% if c.share %}Termine {{ c.share }} % des parties simulées, au plus tôt tour {{ c.early }}{% if not c.wins %}, en supposant un débouché en main{% endif %}.{% endif %}
+      {% if c.prerequisites %}Condition : {{ c.prerequisites|replace("\n", " ") }}{% endif %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if result.combos|length > 12 %}<p class="small muted">Et {{ result.combos|length - 12 }} autres.</p>{% endif %}
+  {% elif v.at_least and (result.criteria|selectattr("key", "equalto", "combos")|first).status == "unknown" %}
+  <p class="muted">Non vérifiées : Commander Spellbook ne répond pas.</p>
+  {% else %}
+  <p class="muted">Aucune combo connue de Commander Spellbook.</p>
+  {% endif %}
+</section>
+
+{% if result.game_changers %}
+<section class="card">
+  <h2>Game Changers par catégorie</h2>
+  {% for cat, group in result.game_changers|groupby("category") %}
+  <p><strong>{{ category_labels[cat] }}</strong> : {{ group|map(attribute="name")|join(", ") }}</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Second avis de Claude</h2>
+  {% if llm_ok %}
+  <form id="opinion-form" hidden>
+    <input type="hidden" name="text" value="{{ text }}">
+    {% for c in chosen %}<input type="hidden" name="commander" value="{{ c }}">{% endfor %}
+  </form>
+  <div id="opinion"><button type="button" class="btn-outline" onclick="mtgBracketOpinion(this)">Demander un avis sur le plan de jeu</button>
+    <p class="small muted">Cherche les séquences rapides que la simulation ne voit pas. Ne change pas le verdict.</p></div>
+  <script>
+    function mtgBracketOpinion(btn) {
+      var box = document.getElementById("opinion");
+      btn.disabled = true;
+      btn.textContent = "Analyse en cours…";
+      fetch("/bracket/opinion", {method: "POST", body: new FormData(document.getElementById("opinion-form"))})
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (html) { box.innerHTML = html; })
+        .catch(function () { btn.disabled = false; btn.textContent = "Échec, réessayer"; });
+    }
+  </script>
+  {% else %}
+  <p class="muted">Ajoute ANTHROPIC_API_KEY pour obtenir une lecture du plan de jeu. Le verdict ci-dessus n'en dépend pas.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="{{ 'card' if done }}">
+  <div class="page-head">
+    {% if done %}<h2>Analyser un autre deck</h2>{% else %}<h1>Quel est le bracket de ton deck ?</h1>{% endif %}
+    <p class="lead">Commander multijoueur, selon <a href="{{ source_url }}" target="_blank" rel="noopener">les règles officielles du {{ rules_date }}</a>.</p>
+  </div>
+  <h3>Tes decks</h3>
+  {% if own_decks %}
+  <form method="post" action="/bracket" class="own-decks">
+    {% for d in own_decks %}
+    <button type="submit" name="deck" value="{{ d.name }}" class="btn-outline {{ 'current' if d.name == deck }}">{{ d.name }} <span class="muted small">{{ d.count }} cartes</span></button>
+    {% endfor %}
+  </form>
+  {% else %}
+  <p class="muted">Aucun deck dans la collection de ce profil. <a href="/">Importe ton export ManaBox</a> : les decks qu'il contient apparaîtront ici.</p>
+  {% endif %}
+  <h3>Une autre liste</h3>
+  <form method="post" action="/bracket" enctype="multipart/form-data" class="bracket-form">
+    <label class="field"><span class="flabel">Decklist</span>
+      <textarea name="text" class="pool-input" rows="10" placeholder="Commander&#10;1 Krenko, Mob Boss&#10;&#10;Deck&#10;1 Sol Ring&#10;30 Mountain&#10;…">{{ text if not done }}</textarea></label>
+    <label class="dropzone"><span class="dz-ico">↑</span><span class="dz-text">ou dépose un fichier <strong>.txt</strong></span>
+      <input type="file" name="file" accept=".txt,text/plain"></label>
+    <button type="submit" class="btn-build">Analyser le bracket</button>
+    <p class="build-note">La liste est envoyée à Commander Spellbook pour y chercher les combos.</p>
+  </form>
+</section>
+
+{% endblock %}
