@@ -368,7 +368,11 @@ decklist (texte, .txt, deck ManaBox, bouton d'un deck généré)
     Spellbook injoignable = combos « non vérifiées » et « au moins bracket N »,
     jamais « aucune combo ». Les listes de `brackets.py` sont à mettre à jour à
     chaque annonce officielle (`RULES_DATE`, `NEXT_REVIEW` : prochain point le
-    8 mars 2027) ; un écart avec les drapeaux Spellbook est signalé dans la page.
+    8 mars 2027) ; dans l'UI, un bracket se nomme par son nom officiel actuel
+    (Exhibition, Battlecruiser, Clash, High-Power, Unlimited), le numéro en second.
+    L'export ManaBox ne dit pas qui est le commandant : il est déduit de
+    l'identité de couleur du deck, sinon demandé, et le choix du joueur est
+    mémorisé par deck dans `meta` (`bracket_commanders:<pid>`). Un écart avec les drapeaux Spellbook est signalé dans la page.
 
 ## Conventions
 

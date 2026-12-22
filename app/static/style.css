@@ -1252,6 +1252,8 @@ a.rule-ref:hover { background: var(--accent); color: var(--accent-ink); }
 .bracket-setup li.is-verdict { color: var(--text); font-weight: 600; }
 .bracket-form { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .bracket-link { margin-top: 12px; }
+.own-decks { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+.own-decks .current { border-color: var(--accent); }
 @media (max-width: 600px) {
   .bracket-verdict { gap: 14px; }
   .bracket-number { width: 60px; height: 60px; font-size: 2.2rem; }

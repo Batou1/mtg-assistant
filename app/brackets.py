@@ -21,10 +21,11 @@ second opinion (:func:`opinion`) is displayed next to the verdict and never
 changes it.
 """
 import datetime
+import json
 import re
 
 from . import commanders as commanders_mod
-from . import goldfish, llm, parsing, scryfall, spellbook
+from . import db, goldfish, llm, parsing, scryfall, spellbook
 
 SOURCE_URL = ("https://magic.wizards.com/en/news/announcements/"
               "commander-brackets-beta-update-december-14-2026")
@@ -171,9 +172,15 @@ def _resolve(names: list[str]) -> tuple[dict, list[str]]:
     return cards, [n for n in names if scryfall.norm_name(n) not in cards]
 
 
-def _find_commanders(deck: dict, cards: dict, chosen: list[str]) -> tuple[list[str], list[str]]:
+def _find_commanders(deck: dict, cards: dict, chosen: list[str],
+                     ask: bool = False) -> tuple[list[str], list[str]]:
     """``(commanders, candidates to choose from)``: exactly one is non-empty,
-    unless the list holds no possible commander at all."""
+    unless the list holds no possible commander at all.
+
+    A commander's colour identity contains the whole deck's, which usually
+    leaves a single possibility. When no card covers it alone the deck is led by
+    partners, and every candidate is offered. ``ask`` skips the deduction (the
+    player says it was wrong)."""
     if chosen:
         return chosen[:2], []
     if deck["commanders"]:
@@ -187,6 +194,12 @@ def _find_commanders(deck: dict, cards: dict, chosen: list[str]) -> tuple[list[s
         if all(eligible(n) for n in block):
             return block, []
     candidates = [n for n, _q in deck["main"] if eligible(n)]
+    if ask:
+        return [], candidates
+    colors = {c for card in cards.values() for c in scryfall.color_identity(card)}
+    covering = [n for n in candidates
+                if colors <= set(scryfall.color_identity(cards[scryfall.norm_name(n)]))]
+    candidates = covering or candidates
     return (candidates, []) if len(candidates) == 1 else ([], candidates)
 
 
@@ -218,11 +231,13 @@ def _game_changers(names: list[str]) -> tuple[list[dict], list[dict]]:
     fast_floor = 1 if quick == 0 else 4 if quick <= 3 else 5
     return found, [
         _criterion("game_changers", "Game Changers",
-                   "Aucun en brackets 1-2, trois au plus en 3, six au plus en 4.",
+                   "Aucun en Exhibition et Battlecruiser, trois au plus en Clash, six au plus "
+                   "en High-Power.",
                    {1: "0", 2: "0", 3: "≤ 3", 4: "≤ 6", 5: "libre"}, floor,
                    _plural(count, "carte", "cartes"), [g["name"] for g in found]),
         _criterion("fast_mana", "dont mana rapide permanent",
-                   "Interdit jusqu'au bracket 3, trois au plus en 4. Sol Ring n'en fait pas partie.",
+                   "Interdit jusqu'en Clash, trois au plus en High-Power. Sol Ring n'en fait "
+                   "pas partie.",
                    {1: "0", 2: "0", 3: "0", 4: "≤ 3", 5: "libre"}, fast_floor,
                    _plural(quick, "carte", "cartes"), [g["name"] for g in fast]),
     ]
@@ -293,7 +308,7 @@ def _two_card(combo: dict) -> bool:
 
 def _combos_criterion(combos: list[dict], checked: bool) -> dict:
     rule = ("Pas de combo à deux cartes qui crée une boucle, un verrou ou une victoire "
-            "avant le bracket 4, quel que soit le tour.")
+            "avant High-Power, quel que soit le tour.")
     limits = {1: "0", 2: "0", 3: "0", 4: "libre", 5: "libre"}
     if not checked:
         return _criterion("combos", "Combos à deux cartes", rule, limits, None, "non vérifié",
@@ -313,7 +328,7 @@ def _combos_criterion(combos: list[dict], checked: bool) -> dict:
 
 
 def _land_denial(names, cards, flags, combos, checked: bool) -> dict:
-    rule = "Pas de destruction ni de blocage massif des terrains avant le bracket 5."
+    rule = "Pas de destruction ni de blocage massif des terrains avant Unlimited."
     limits = {1: "0", 2: "0", 3: "0", 4: "0", 5: "libre"}
     found, unlikely = [], []
     for name in names:
@@ -385,7 +400,7 @@ def _pace(deck_main, commanders, cards, combos) -> tuple[dict | None, dict]:
                      "table": round(100 * res.share_by(table, t))}
                     for t in range(3, 13)],
         "before_setup": [
-            {"bracket": b, "turns": i["setup_turns"],
+            {"bracket": b, "name": i["name"], "turns": i["setup_turns"],
              "share": round(100 * res.share_by(first, i["setup_turns"]))}
             for b, i in BRACKETS.items() if i["setup_turns"]],
         "lines": {k: {"share": round(100 * len(v) / res.games), "early": min(v)}
@@ -418,7 +433,7 @@ def _verdict(criteria: list[dict]) -> dict:
     }
 
 
-def analyze(text: str, chosen: list[str] | None = None) -> dict:
+def analyze(text: str, chosen: list[str] | None = None, ask: bool = False) -> dict:
     """Full analysis of a pasted decklist.
 
     Returns ``{"error": …}``, ``{"candidates": [...]}`` when the commander has to
@@ -433,7 +448,7 @@ def analyze(text: str, chosen: list[str] | None = None) -> dict:
     cards, not_found = _resolve(all_names)
     if not cards:
         return {"error": "Aucune de ces cartes n'existe sur Scryfall."}
-    commanders, candidates = _find_commanders(deck, cards, chosen)
+    commanders, candidates = _find_commanders(deck, cards, chosen, ask)
     if candidates:
         return {"candidates": candidates}
     commanders = [c for c in commanders if scryfall.norm_name(c) in cards]
@@ -549,3 +564,45 @@ def opinion(text: str, chosen: list[str] | None = None) -> dict | None:
 def deck_text(profile_deck: list[dict]) -> str:
     """Decklist text of a ManaBox deck (``db.deck_memberships`` entry)."""
     return "\n".join(f"{c['qty']} {c['raw_name']}" for c in profile_deck)
+
+
+# --- The player's own ManaBox decks ---------------------------------------
+
+_LEADERS_META_PREFIX = "bracket_commanders:"
+
+
+def own_decks(profile_id: int) -> list[dict]:
+    """``[{"name", "count"}]`` for the named decks of the last ManaBox import."""
+    decks = db.deck_memberships(profile_id)
+    return [{"name": name, "count": sum(c["qty"] for c in cards)}
+            for name, cards in sorted(decks.items(), key=lambda kv: kv[0].casefold()) if name]
+
+
+def _saved_leaders(profile_id: int) -> dict:
+    try:
+        return json.loads(db.get_meta(f"{_LEADERS_META_PREFIX}{profile_id}") or "{}")
+    except ValueError:
+        return {}
+
+
+def analyze_own(profile_id: int, name: str, chosen: list[str] | None = None,
+                forget: bool = False) -> tuple[str, list[str], dict]:
+    """``(decklist text, commanders used, result)`` for one ManaBox deck.
+
+    The CSV export does not say which card is the commander, so the player's
+    pick is remembered per deck: they are asked once, not at every analysis. A
+    pick no longer in the deck (edited since) is ignored; ``forget`` asks again.
+    """
+    cards = db.deck_memberships(profile_id).get(name) or []
+    if not cards:
+        return "", [], {"error": f"Le deck « {name} » n'est plus dans ta collection importée."}
+    present = {c["name_key"] for c in cards}
+    saved = _saved_leaders(profile_id)
+    leaders = [c for c in chosen or [] if scryfall.norm_name(c) in present]
+    if not leaders and not forget:
+        leaders = [c for c in saved.get(name, []) if scryfall.norm_name(c) in present]
+    text = deck_text(cards)
+    result = analyze(text, leaders, ask=forget)
+    if leaders and "verdict" in result and saved.get(name) != leaders:
+        db.set_meta(f"{_LEADERS_META_PREFIX}{profile_id}", json.dumps({**saved, name: leaders}))
+    return text, leaders, result

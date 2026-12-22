@@ -523,11 +523,11 @@ async def build_from_list(
 
 def _bracket_page(request: Request, profile: dict, **extra) -> HTMLResponse:
     ctx = _base_context(
-        request, profile, deck_choices=db.deck_names(profile["id"]),
+        request, profile, own_decks=brackets.own_decks(profile["id"]),
         llm_ok=llm.is_available(), brackets=brackets.BRACKETS,
         rules_date=brackets.RULES_DATE, source_url=brackets.SOURCE_URL,
         category_labels=brackets.CATEGORY_LABELS,
-        **{"text": "", "result": None, "chosen": [], **extra},
+        **{"text": "", "result": None, "chosen": [], "deck": "", **extra},
     )
     return _render(request, profile, "bracket.html", ctx)
 
@@ -543,16 +543,20 @@ async def bracket_analyze(
     text: str = Form(""),
     deck: str = Form(""),
     commander: list[str] = Form([]),
+    forget: str = Form(""),
     file: UploadFile | None = File(None),
 ):
     """Analyse a pasted list, an uploaded .txt, or one of the ManaBox decks."""
     profile = current_profile(request)
+    if deck:
+        text, leaders, result = await run_in_threadpool(
+            brackets.analyze_own, profile["id"], deck, commander, bool(forget))
+        return _bracket_page(request, profile, text=text, result=result, chosen=leaders,
+                             deck=deck)
     if file is not None and file.filename:
         content = await _read_upload(file)
         if content is not None:
             text = content.decode("utf-8-sig", errors="ignore")
-    elif deck and not text.strip():
-        text = brackets.deck_text(db.deck_memberships(profile["id"]).get(deck, []))
     result = await run_in_threadpool(brackets.analyze, text, commander)
     return _bracket_page(request, profile, text=text, result=result, chosen=commander)
 

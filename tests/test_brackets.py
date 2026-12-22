@@ -164,6 +164,18 @@ def test_commander_detection(analyze):
     assert tagged["commanders"] == ["Boss"] and tagged["total"] == 2
 
 
+def test_colour_identity_narrows_the_commander(analyze, monkeypatch):
+    for key, colors in {"boss": ["B"], "other boss": ["B", "R"], "red card": ["R"]}.items():
+        card = SPECIAL.get(key) or _card("Red Card")
+        monkeypatch.setitem(SPECIAL, key, {**card, "color_identity": colors})
+    text = "1 Boss\n1 Other Boss\n1 Red Card"
+    assert analyze(text=text)["commanders"] == ["Other Boss"]
+    assert B.analyze(text, ask=True) == {"candidates": ["Boss", "Other Boss"]}
+    # Nobody covers green: partners, so the player picks among everyone.
+    monkeypatch.setitem(SPECIAL, "green card", _card("Green Card", color_identity=["G"]))
+    assert analyze(text=text + "\n1 Green Card") == {"candidates": ["Boss", "Other Boss"]}
+
+
 def test_split_cards_and_unknown_names(analyze):
     res = analyze("Commit // Memory", "Nonexistent")
     assert res["total"] == 2
@@ -245,18 +257,42 @@ def client(tmp_path, monkeypatch):
     for name in ("app.config", "app.db", "app.main"):
         importlib.reload(importlib.import_module(name))
     import app.main as main
-    monkeypatch.setattr(main.db, "deck_names", lambda pid: ["Mon deck"])
-    monkeypatch.setattr(main.db, "deck_memberships", lambda pid: {
-        "Mon deck": [{"name_key": "boss", "raw_name": "Boss", "qty": 1},
-                     {"name_key": "mana vault", "raw_name": "Mana Vault", "qty": 1}]})
+    importlib.reload(importlib.import_module("app.scryfall"))
+    pid = main.db.ensure_default_profile()
+
+    def row(name, deck):
+        return {"scryfall_id": "", "name_key": name.lower(), "raw_name": name, "set_code": "ABC",
+                "foil": 0, "condition": "nm", "quantity": 1, "binder_type": "deck",
+                "binder_name": deck}
+    main.db.replace_collection(pid, [
+        row("Boss", "Mon deck"), row("Mana Vault", "Mon deck"),
+        row("Boss", "Duo"), row("Other Boss", "Duo")])
     return TestClient(main.app)
 
 
-def test_page_renders_verdict_and_choices(client, analyze):
+def test_own_deck_in_one_click(client, analyze):
     analyze()       # installs the network-free resolvers
-    assert "Mon deck" in client.get("/bracket").text
+    page = client.get("/bracket").text
+    assert 'value="Mon deck"' in page and 'value="Duo"' in page and "2 cartes" in page
     body = client.post("/bracket", data={"deck": "Mon deck"}).text
-    assert "Au moins bracket 4" in body and "Mana Vault" in body
+    assert "Au moins High-Power" in body and "Mana Vault" in body
+    assert "plus dans ta collection" in client.post("/bracket", data={"deck": "Parti"}).text
+
+
+def test_own_deck_commander_is_asked_once(client, analyze):
+    analyze()
+    ask = "Qui est le commandant"
+    first = client.post("/bracket", data={"deck": "Duo"}).text
+    assert ask in first and 'name="deck" value="Duo"' in first
+    picked = client.post("/bracket", data={"deck": "Duo", "commander": "Other Boss"}).text
+    assert ask not in picked and "Duo · Other Boss" in picked
+    again = client.post("/bracket", data={"deck": "Duo"}).text
+    assert ask not in again and "Duo · Other Boss" in again
+    assert ask in client.post("/bracket", data={"deck": "Duo", "forget": "1"}).text
+
+
+def test_pasted_list_page(client, analyze):
+    analyze()
     body = client.post("/bracket", data={"text": "1 Boss\n1 Other Boss\n1 Filler"}).text
     assert "Qui est le commandant" in body and 'value="Other Boss"' in body
     assert "Aucune carte reconnue" in client.post("/bracket", data={"text": ""}).text

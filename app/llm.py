@@ -547,6 +547,7 @@ def bracket_opinion(names: list[str], result: dict, brackets: dict) -> dict | No
         "ignore les synergies et les capacités activées, est aussi fournie. Ton rôle est de "
         "juger ce qu'elle ne voit pas : le plan de jeu, et les séquences les plus rapides "
         "pour éliminer un joueur ou gagner.\n"
+        "Dans le texte, nomme les brackets par leur nom (Battlecruiser, Clash…).\n"
         "N'utilise QUE des cartes de la liste. Donne des tours réalistes avec une bonne main, "
         "pas une main miraculeuse, et compte le mana.\n"
         'Format : {"bracket": 1-5, "summary": "2 à 4 phrases en français, tutoiement, texte '

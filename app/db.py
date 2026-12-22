@@ -557,12 +557,13 @@ def delete_profile(profile_id: int) -> None:
             conn.execute("DELETE FROM messages WHERE conversation_id=?", (cid,))
         conn.execute("DELETE FROM conversations WHERE profile_id=?", (pid,))
         conn.execute(
-            "DELETE FROM meta WHERE key IN (?, ?, ?, ?)",
+            "DELETE FROM meta WHERE key IN (?, ?, ?, ?, ?)",
             (
                 f"collection_stats:{pid}",
                 f"collection_prices:{pid}",
                 f"player_profile:{pid}",
                 f"profile_events:{pid}",
+                f"bracket_commanders:{pid}",
             ),
         )
         conn.execute("DELETE FROM profiles WHERE id=?", (pid,))

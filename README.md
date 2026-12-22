@@ -143,7 +143,8 @@ see below. EDHREC pages are still resolved **on demand and cached** in SQLite.
 
 The **Bracket** tab rates a multiplayer Commander deck against the official
 bracket system as updated on December 14, 2026. It accepts a pasted list, a
-`.txt` file or one of your ManaBox decks, and generated decks have an *Analyser
+`.txt` file, or one click on any deck found in your ManaBox import (the
+commander is asked once per deck, since the export does not name it), and generated decks have an *Analyser
 le bracket* button. The page shows a table of criteria against brackets (Game
 Changers, permanent fast mana, two-card combos, extra turns, mass land denial,
 pace) with the cards behind each result. Combos come from
