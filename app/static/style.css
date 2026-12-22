@@ -1117,6 +1117,8 @@ details.buylist > .buy-grid { padding: 14px; margin-top: 0; }
   .msg .bubble { max-width: 92%; }
   .msg-assistant > .bubble, .msg-assistant > .msg-artifacts { margin-left: 0; }
   .msg-assistant { flex-direction: column; }
+  /* Stacked, the content would size to its widest table and be cut off. */
+  .msg-assistant > .msg-content { width: 100%; }
 }
 
 /* General small-screen adjustments. */

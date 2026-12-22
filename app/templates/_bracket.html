@@ -1,0 +1,36 @@
+{# Bracket analysis pieces shared by the Bracket tab and the chat artifact. #}
+{% macro criteria_table(result) %}
+  <div class="bracket-scroll">
+  <table class="bracket-table">
+    <thead><tr><th>Critère</th><th>Ton deck</th>
+      {% for b, info in BRACKETS.items() %}<th class="{{ 'is-verdict' if b == result.verdict.bracket }}">{{ info.name }}<span>bracket {{ b }}</span></th>{% endfor %}
+    </tr></thead>
+    <tbody>
+      {% for c in result.criteria %}
+      <tr>
+        <th scope="row">{{ c.label }}</th>
+        <td>{{ c.found }}{% if c.status == "check" %} <span class="badge warn">à vérifier</span>{% elif c.status == "unknown" %} <span class="badge warn">inconnu</span>{% endif %}</td>
+        {% for cell in c.cells %}
+        <td class="cell {{ 'is-verdict' if cell.bracket == result.verdict.bracket }} {{ 'pass' if cell.ok else ('fail' if cell.ok is not none else '') }}">
+          {% if cell.ok is none %}?{% elif cell.ok %}✓{% else %}✗{% endif %}<span>{{ cell.limit }}</span></td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+{% endmacro %}
+
+{% macro turn(t, max_turn) %}{% if t %}tour {{ t }}{% else %}après le tour {{ max_turn }}{% endif %}{% endmacro %}
+
+{% macro pace_table(p) %}
+  <div class="bracket-scroll">
+  <table class="bracket-table pace">
+    <thead><tr><th></th><th>Au plus tôt<span>1 partie sur 20</span></th><th>En médiane<span>1 partie sur 2</span></th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Un premier joueur éliminé</th><td>{{ turn(p.first_early, p.max_turn) }}</td><td>{{ turn(p.first_median, p.max_turn) }}</td></tr>
+      <tr><th scope="row">Toute la table éliminée</th><td>{{ turn(p.table_early, p.max_turn) }}</td><td>{{ turn(p.table_median, p.max_turn) }}</td></tr>
+    </tbody>
+  </table>
+  </div>
+{% endmacro %}

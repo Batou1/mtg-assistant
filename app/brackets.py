@@ -159,6 +159,10 @@ def parse(text: str) -> dict:
             "unrecognized": bad1 + bad2, "isolated": isolated}
 
 
+def is_section(line: str) -> bool:
+    return bool(_SECTION_RE.match(line.strip()))
+
+
 def _resolve(names: list[str]) -> tuple[dict, list[str]]:
     """``({norm name: card}, not found)``. Split cards are looked up by front
     face: Scryfall's batch endpoint does not match the "A // B" form."""
@@ -583,6 +587,56 @@ def _saved_leaders(profile_id: int) -> dict:
         return json.loads(db.get_meta(f"{_LEADERS_META_PREFIX}{profile_id}") or "{}")
     except ValueError:
         return {}
+
+
+def edit_text(text: str, remove: list[str], add: list[str]) -> tuple[str, list[str]]:
+    """Decklist ``text`` without/with some cards, for "what if I cut X?".
+
+    Returns the new text and the names of ``remove`` that were not in it.
+    Additions go first: the end of a list may be its sideboard section.
+    """
+    pending = {scryfall.norm_name(n): n for n in remove}
+    hit, lines = set(), []
+    for line in text.splitlines():
+        items = parsing.parse_decklist(line)[0]
+        key = scryfall.norm_name(items[0][0]) if items else None
+        if key in pending:
+            hit.add(key)
+        else:
+            lines.append(line)
+    return ("\n".join([f"1 {n}" for n in add] + lines),
+            [n for key, n in pending.items() if key not in hit])
+
+
+def describe(title: str, result: dict) -> str:
+    """The analysis as compact French text, for the chat model."""
+    v = result["verdict"]
+    lines = [f"BRACKET de « {title} » : {'au moins ' if v['at_least'] else ''}{v['name']} "
+             f"(bracket {v['bracket']}), règles du {RULES_DATE}. "
+             f"Commandant : {', '.join(result['commanders']) or 'inconnu'}."]
+    if v["maybe_exhibition"]:
+        lines.append("Exhibition est possible si le deck sacrifie de la puissance pour un thème.")
+    if v["raised_by_pace"]:
+        lines.append("Seule la vitesse simulée relève le bracket, pas les cartes.")
+    for c in result["criteria"]:
+        floor = f"minimum {BRACKETS[c['floor']]['name']}" if c["floor"] else "non évalué"
+        lines.append(f"- {c['label']} : {c['found']} → {floor}"
+                     + (f" [{', '.join(c['cards'])}]" if c["cards"] else "")
+                     + (f" À VÉRIFIER : {c['note']}" if c["status"] == "check"
+                        else f" {c['note']}" if c["note"] else ""))
+    pace = result["pace"]
+    if pace:
+        def turn(value):
+            return f"tour {value}" if value else f"après le tour {pace['max_turn']}"
+        lines.append(
+            f"- Simulation sans riposte : premier joueur éliminé {turn(pace['first_early'])} au "
+            f"plus tôt, {turn(pace['first_median'])} en médiane ; table éliminée "
+            f"{turn(pace['table_early'])} au plus tôt, {turn(pace['table_median'])} en médiane.")
+    for combo in result["combos"][:8]:
+        lines.append(f"- Combo{' à deux cartes' if combo['two_card'] else ''} : "
+                     + " + ".join(combo["cards"] + combo["templates"])
+                     + f" ({', '.join(combo['produces'][:2])})")
+    return "\n".join(lines + [f"Attention : {w}" for w in result["warnings"]])
 
 
 def analyze_own(profile_id: int, name: str, chosen: list[str] | None = None,

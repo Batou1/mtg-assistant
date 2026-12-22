@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_bracket.html" as bracket %}
 {% block title %}Bracket · MTG Assistant{% endblock %}
 {% block content %}
 
@@ -40,7 +41,7 @@
       {% endfor %}
     </ul>
     {% if v.bracket > 2 and not v.raised_by_pace %}
-    <p class="small muted">C'est ce qui empêche le deck de descendre en {{ brackets[v.bracket - 1].name }}.</p>
+    <p class="small muted">C'est ce qui empêche le deck de descendre en {{ BRACKETS[v.bracket - 1].name }}.</p>
     {% endif %}
     {% else %}
     <p>Aucune carte ni combo de ce deck ne dépasse les restrictions d'Exhibition et de Battlecruiser.</p>
@@ -61,25 +62,7 @@
 <section class="card">
   <h2>Critère par critère</h2>
   <p class="muted small">Le bracket est le plus bas où toutes les lignes passent.</p>
-  <div class="bracket-scroll">
-  <table class="bracket-table">
-    <thead><tr><th>Critère</th><th>Ton deck</th>
-      {% for b, info in brackets.items() %}<th class="{{ 'is-verdict' if b == v.bracket }}">{{ info.name }}<span>bracket {{ b }}</span></th>{% endfor %}
-    </tr></thead>
-    <tbody>
-      {% for c in result.criteria %}
-      <tr>
-        <th scope="row">{{ c.label }}</th>
-        <td>{{ c.found }}{% if c.status == "check" %} <span class="badge warn">à vérifier</span>{% elif c.status == "unknown" %} <span class="badge warn">inconnu</span>{% endif %}</td>
-        {% for cell in c.cells %}
-        <td class="cell {{ 'is-verdict' if cell.bracket == v.bracket }} {{ 'pass' if cell.ok else ('fail' if cell.ok is not none else '') }}">
-          {% if cell.ok is none %}?{% elif cell.ok %}✓{% else %}✗{% endif %}<span>{{ cell.limit }}</span></td>
-        {% endfor %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
+  {{ bracket.criteria_table(result) }}
   <dl class="bracket-notes">
     {% for c in result.criteria %}
     <dt>{{ c.label }}</dt>
@@ -92,16 +75,7 @@
   <h2>Éliminations et victoires au plus tôt</h2>
   {% if result.pace %}
   {% set p = result.pace %}
-  {% macro turn(t) %}{% if t %}tour {{ t }}{% else %}après le tour {{ p.max_turn }}{% endif %}{% endmacro %}
-  <div class="bracket-scroll">
-  <table class="bracket-table pace">
-    <thead><tr><th></th><th>Au plus tôt<span>1 partie sur 20</span></th><th>En médiane<span>1 partie sur 2</span></th></tr></thead>
-    <tbody>
-      <tr><th scope="row">Un premier joueur éliminé</th><td>{{ turn(p.first_early) }}</td><td>{{ turn(p.first_median) }}</td></tr>
-      <tr><th scope="row">Toute la table éliminée</th><td>{{ turn(p.table_early) }}</td><td>{{ turn(p.table_median) }}</td></tr>
-    </tbody>
-  </table>
-  </div>
+  {{ bracket.pace_table(p) }}
   {% if p.causes %}<p class="small">Première élimination par : {% for c in p.causes %}{{ c.label }} ({{ c.share }} % des parties){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
   <p>Chances d'éliminer quelqu'un pendant la mise en place attendue :</p>
   <ul class="bracket-setup">

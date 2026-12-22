@@ -1,6 +1,7 @@
 {# Reusable renderers for chat artifacts (Commander suggestions, 60-card
    archetype, full decklist). Each macro takes the artifact's data dict. #}
 {% import "_cardview.html" as cardview %}
+{% import "_bracket.html" as bracket_parts %}
 
 {# Compact one-line summary of an artifact, reused by the sidebar deck index
    and by the collapsed header of superseded artifacts. #}
@@ -21,6 +22,10 @@
     <span class="art-ico">🎴</span>
     <span class="art-title">{{ art.data.archetype.name }}</span>
     <span class="art-meta">{% for c in art.data.archetype.colors %}<span class="pip pip-{{ c }}">{{ c }}</span>{% endfor %} · {{ art.data.counts.total }} cartes{% if art.data.format_label %} · {{ art.data.format_label }}{% endif %}</span>
+  {%- elif art.type == "bracket" -%}
+    <span class="art-ico">📊</span>
+    <span class="art-title">{{ art.title }}</span>
+    <span class="art-meta">{{ art.result.verdict.name }}</span>
   {%- elif art.type == "ruling" -%}
     <span class="art-ico">⚖</span>
     <span class="art-title">Réponse de règles</span>
@@ -473,11 +478,38 @@
 {% endmacro %}
 
 
+{# Commander bracket of a deck: verdict, criteria and pace. The full page (odds
+   per turn, combos, second opinion) is one click away. #}
+{% macro bracket(art) %}
+  {% set r = art.result %}
+  {% set v = r.verdict %}
+  <section class="card">
+    <h3>{{ art.title }} : {% if v.at_least %}au moins {% endif %}{{ v.name }} <span class="muted">(bracket {{ v.bracket }})</span></h3>
+    {% if v.reasons %}
+    <ul class="bracket-reasons">
+      {% for c in v.reasons %}<li><strong>{{ c.label }}</strong> : {{ c.found }}{% if c.cards %} ({{ c.cards|join(", ") }}){% endif %}</li>{% endfor %}
+    </ul>
+    {% else %}
+    <p>Aucune carte ni combo ne dépasse les restrictions d'Exhibition et de Battlecruiser.</p>
+    {% endif %}
+    {% for w in r.warnings %}<p class="notice warn small">{{ w }}</p>{% endfor %}
+    {{ bracket_parts.criteria_table(r) }}
+    {% if r.pace %}{{ bracket_parts.pace_table(r.pace) }}{% endif %}
+    <form method="post" action="/bracket">
+      <input type="hidden" name="text" value="{{ art.text }}">
+      {% for c in r.commanders %}<input type="hidden" name="commander" value="{{ c }}">{% endfor %}
+      <button type="submit" class="btn-outline">Voir l'analyse complète</button>
+    </form>
+  </section>
+{% endmacro %}
+
+
 {% macro render(art) %}
   {% if art.type == "commanders" %}{{ commanders(art) }}
   {% elif art.type == "archetype" %}{{ archetype(art.data) }}
   {% elif art.type == "decklist" %}{{ decklist(art) }}
   {% elif art.type == "pool_deck" or art.type == "limited_deck" %}{{ pool_deck(art.data) }}
+  {% elif art.type == "bracket" %}{{ bracket(art) }}
   {% elif art.type == "ruling" %}{{ ruling(art) }}
   {% endif %}
 {% endmacro %}

@@ -21,10 +21,11 @@ Without an API key the chat still answers: ``run_turn`` falls back to the
 one-shot intent → analyse pipeline and flags that the full chat needs a key.
 """
 import logging
+import re
 import threading
 
 from . import (
-    analysis, cardsearch, commanders, db, deckgen, edhrec, formats60, intent,
+    analysis, brackets, cardsearch, commanders, db, deckgen, edhrec, formats60, intent,
     llm, playerprofile, poolbuild, prices, scryfall, variants,
 )
 from .config import settings
@@ -165,6 +166,17 @@ SYSTEM_PROMPT = (
     "d'oracle, et ne renvoie que des cartes réelles. Utilise-le quand le "
     "joueur décrit une stratégie/un thème plutôt qu'un simple commandant, ou "
     "pour suggérer des ajouts/remplacements à un deck déjà généré.\n"
+    "- BRACKETS (Commander multijoueur uniquement) : le système officiel a changé "
+    "le 14 décembre 2026. Les brackets sont Exhibition (1), Battlecruiser (2), "
+    "Clash (3), High-Power (4) et Unlimited (5) ; nomme-les ainsi, jamais avec "
+    "les anciens noms. N'estime JAMAIS un bracket de mémoire : appelle "
+    "analyze_bracket, qui sait lire le dernier deck généré, un deck ManaBox du "
+    "joueur (deck_name) ou une liste collée dans la conversation (from_message). "
+    "Explique le verdict par les cartes et les tours qu'il renvoie, et signale "
+    "ce qui est « à vérifier ». Pour faire descendre un deck, teste les coupes "
+    "avec remove_cards. Si le joueur demande un deck pour un bracket donné, "
+    "génère-le, analyse-le, puis au besoin régénère-le avec exclude_cards et "
+    "ré-analyse avant de répondre ; si l'objectif n'est pas atteint, dis-le.\n"
     "- Garde le contexte de la conversation : si le joueur affine une demande "
     "(« plutôt en bleu », « monte le budget à 80 € »), réutilise ce qui a déjà "
     "été dit.\n"
@@ -530,6 +542,51 @@ TOOLS = [
                 "limit": {
                     "type": "integer",
                     "description": "Nombre maximum de résultats (défaut 25, max 60).",
+                },
+            },
+        },
+    },
+    {
+        "name": "analyze_bracket",
+        "description": (
+            "Détermine le bracket Commander d'un deck (règles du 14 décembre 2026) : "
+            "Game Changers, mana rapide, combos à deux cartes, tours "
+            "supplémentaires, déni de terrains, et tour des premières éliminations "
+            "au plus tôt. Sans deck_name ni from_message, analyse le dernier deck "
+            "Commander généré dans la conversation. Commander multijoueur "
+            "uniquement (ni Duel, ni Pauper Commander)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "deck_name": {
+                    "type": "string",
+                    "description": "Nom (ou partie du nom) d'un deck ManaBox du joueur.",
+                },
+                "from_message": {
+                    "type": "boolean",
+                    "description": (
+                        "true pour analyser la dernière decklist COLLÉE par le "
+                        "joueur dans la conversation. Ne la recopie pas."
+                    ),
+                },
+                "commander": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Commandant(s) désigné(s) par le joueur, si l'outil l'a "
+                        "demandé. Ne devine pas."
+                    ),
+                },
+                "remove_cards": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Cartes à retirer pour le test (« et sans X ? »).",
+                },
+                "add_cards": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Cartes à ajouter pour le test.",
                 },
             },
         },
@@ -1049,6 +1106,103 @@ def _exec_build_pool_deck(args: dict, profile_id: int, ctx: dict | None = None):
     return _pool_summary(deck), artifact
 
 
+_LIST_LINE_RE = re.compile(r"^\s*\d+\s*x?\s+\S", re.I)
+# Below this many card lines, a message quotes a few cards rather than a deck.
+_MIN_PASTED_LINES = 20
+
+
+def _generated_deck_text(ctx: dict) -> tuple[str, str, str] | None:
+    """``(title, decklist text, format)`` of the newest deck with a commander,
+    including one generated earlier in the current, not yet stored, turn."""
+    stored = [a for m in db.get_messages(ctx["conversation_id"]) for a in m["artifacts"]] \
+        if ctx.get("conversation_id") is not None else []
+    for art in reversed(stored + list(ctx.get("artifacts") or [])):
+        if art.get("type") == "decklist":
+            deck = art.get("deck") or {}
+            title = art.get("commander")
+        elif art.get("type") in POOL_ARTIFACT_TYPES and (art.get("data") or {}).get("commander"):
+            deck = art["data"]
+            title = deck["commander"]["name"]
+        else:
+            continue
+        if deck.get("decklist_text"):
+            return title, deck["decklist_text"], deck.get("format") or "commander"
+    return None
+
+
+def _pasted_deck_text(conversation_id) -> str | None:
+    """Newest decklist the player pasted, minus the prose around it. Read from
+    the stored message so the model never has to copy 100 lines."""
+    if conversation_id is None:
+        return None
+    for m in reversed(db.get_messages(conversation_id)):
+        if m["role"] != "user":
+            continue
+        lines = m["content"].splitlines()
+        if sum(1 for ln in lines if _LIST_LINE_RE.match(ln)) >= _MIN_PASTED_LINES:
+            return "\n".join(ln for ln in lines if not ln.strip() or _LIST_LINE_RE.match(ln)
+                             or brackets.is_section(ln))
+    return None
+
+
+def _exec_analyze_bracket(args: dict, profile_id: int, ctx: dict | None = None):
+    ctx = ctx or {}
+    chosen = args.get("commander") or []
+    chosen = [chosen] if isinstance(chosen, str) else chosen
+    remove, add = args.get("remove_cards") or [], args.get("add_cards") or []
+    wanted = (args.get("deck_name") or "").strip()
+    own = [d["name"] for d in brackets.own_decks(profile_id)]
+    available = ("Decks ManaBox du joueur : " + ", ".join(own) + "." if own
+                 else "Le joueur n'a aucun deck ManaBox importé.")
+
+    if wanted:
+        matches = [n for n in own if n.casefold() == wanted.casefold()] \
+            or [n for n in own if wanted.casefold() in n.casefold()]
+        if len(matches) != 1:
+            problem = "Plusieurs decks correspondent" if matches else "Aucun deck ne correspond"
+            return f"{problem} à « {wanted} ». {available}", None
+        title = matches[0]
+        # Also recalls (or remembers) which card leads this deck.
+        text, chosen, result = brackets.analyze_own(profile_id, title, chosen)
+    else:
+        if args.get("from_message"):
+            title, text = "Liste collée", _pasted_deck_text(ctx.get("conversation_id"))
+            if not text:
+                return "Aucune decklist collée dans la conversation.", None
+        else:
+            found = _generated_deck_text(ctx)
+            if not found:
+                return ("Aucun deck Commander généré dans la conversation. " + available
+                        + " Demande au joueur lequel analyser, ou de coller une liste.", None)
+            title, text, fmt = found
+            if fmt != "commander":
+                return ("Les brackets ne concernent que le Commander multijoueur, pas "
+                        f"le format {fmt} de ce deck.", None)
+        result = None if remove or add else brackets.analyze(text, chosen)
+
+    missing: list[str] = []
+    if (remove or add) and "candidates" not in (result or {}):
+        text, missing = brackets.edit_text(text, remove, add)
+        # The original commander still leads the edited list, unless it is cut.
+        leaders = chosen or (result or {}).get("commanders") or []
+        cut = {_norm(n) for n in remove}
+        result = brackets.analyze(text, [c for c in leaders if _norm(c) not in cut])
+        gone = [n for n in remove if n not in missing]
+        title += "".join(f" ({word} {', '.join(names)})"
+                         for word, names in (("sans", gone), ("avec", add)) if names)
+
+    if result.get("error"):
+        return result["error"], None
+    if result.get("candidates"):
+        return ("Le commandant n'est pas identifiable. Demande au joueur lequel mène le deck "
+                "parmi : " + ", ".join(result["candidates"])
+                + ". Puis rappelle l'outil avec commander.", None)
+    summary = brackets.describe(title, result)
+    if missing:
+        summary += "\nCartes à retirer ABSENTES du deck : " + ", ".join(missing) + "."
+    return summary, {"type": "bracket", "title": title, "text": text, "result": result}
+
+
 _EXECUTORS = {
     "get_collection_summary": _exec_collection_summary,
     "suggest_commanders": _exec_suggest_commanders,
@@ -1059,6 +1213,7 @@ _EXECUTORS = {
     "lookup_card": _exec_lookup_card,
     "get_commander_overview": _exec_commander_overview,
     "search_cards": _exec_search_cards,
+    "analyze_bracket": _exec_analyze_bracket,
 }
 
 
@@ -1321,7 +1476,14 @@ def _snapshot_pool(art: dict) -> str:
     return "\n".join(lines)
 
 
+def _snapshot_bracket(art: dict) -> str:
+    return (brackets.describe(art["title"], art["result"])
+            + "\n(Analyse valable pour cette version du deck : relance analyze_bracket "
+            "s'il a changé depuis.)")
+
+
 _SNAPSHOT_BUILDERS = {
+    "bracket": _snapshot_bracket,
     "decklist": _snapshot_decklist,
     "commanders": _snapshot_commanders,
     "archetype": _snapshot_archetype,
@@ -1336,7 +1498,8 @@ def _context_snapshot(conversation_id: int) -> str:
     # Most actionable first: a generated deck, then commander/archetype research.
     blocks = [
         _SNAPSHOT_BUILDERS[t](latest[t])
-        for t in ("decklist", "pool_deck", "limited_deck", "commanders", "archetype")
+        for t in ("decklist", "pool_deck", "limited_deck", "bracket", "commanders",
+                  "archetype")
         if t in latest
     ]
     if not blocks:
@@ -1365,7 +1528,8 @@ def _agent_loop(api_messages: list[dict], profile_id: int, system: str,
     executors = executors or _EXECUTORS
     texts: list[str] = []
     artifacts: list[dict] = []
-    ctx = {"conversation_id": conversation_id}
+    # The live list: a tool can use what an earlier one produced this turn.
+    ctx = {"conversation_id": conversation_id, "artifacts": artifacts}
     retried_truncation = False
     # Background turns stream the thinking summary to the waiting bubble;
     # synchronous ones (tests, key-free CLI) have nobody polling.
@@ -1445,6 +1609,9 @@ def _fallback_turn(profile_id: int, user_text: str):
         "ℹ️ Le chat complet nécessite une clé ANTHROPIC_API_KEY. En attendant, "
         "voici une analyse ponctuelle de ta demande."
     )
+    if "bracket" in user_text.lower():
+        return ("Le chat complet nécessite une clé ANTHROPIC_API_KEY, mais l'onglet "
+                "« Bracket » analyse tes decks sans elle."), []
     distinct, _ = db.collection_count(profile_id)
     if not distinct:
         return note + "\n\nTa collection est vide : importe d'abord un export ManaBox.", []

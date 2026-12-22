@@ -19,7 +19,7 @@ from . import (
 )
 from .config import settings
 
-APP_VERSION = "2.17"
+APP_VERSION = "2.18"
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,7 @@ CONV_COOKIE = "conversation_id"
 RULES_CONV_COOKIE = "rules_conversation_id"
 COLOR_NAMES = {"W": "Blanc", "U": "Bleu", "B": "Noir", "R": "Rouge", "G": "Vert"}
 templates.env.globals["COLOR_NAMES"] = COLOR_NAMES
+templates.env.globals["BRACKETS"] = brackets.BRACKETS
 # French display label per format slug (e.g. "duelcommander" -> "Duel Commander"),
 # reusing poolbuild's FormatSpec labels so the two stay in sync.
 templates.env.globals["FORMAT_LABELS"] = {f: spec.label for f, spec in poolbuild.SPECS.items()}
@@ -524,7 +525,7 @@ async def build_from_list(
 def _bracket_page(request: Request, profile: dict, **extra) -> HTMLResponse:
     ctx = _base_context(
         request, profile, own_decks=brackets.own_decks(profile["id"]),
-        llm_ok=llm.is_available(), brackets=brackets.BRACKETS,
+        llm_ok=llm.is_available(),
         rules_date=brackets.RULES_DATE, source_url=brackets.SOURCE_URL,
         category_labels=brackets.CATEGORY_LABELS,
         **{"text": "", "result": None, "chosen": [], "deck": "", **extra},
