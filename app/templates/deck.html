@@ -102,6 +102,12 @@
       <textarea readonly rows="12" onclick="this.select()">{{ deck.decklist_text }}</textarea>
       <button type="button" class="copy-btn" onclick="mtgCopyDecklist(this)">📋 Copier dans le presse-papier</button>
     </details>
+    {% if (deck.format or "commander") == "commander" %}
+    <form method="post" action="/bracket" class="bracket-link">
+      <input type="hidden" name="text" value="{{ deck.decklist_text }}">
+      <button type="submit" class="btn-outline">Analyser le bracket</button>
+    </form>
+    {% endif %}
   </section>
 </div>
 

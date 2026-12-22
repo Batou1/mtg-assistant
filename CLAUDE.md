@@ -133,6 +133,18 @@ séparé (`rules_conversation_id`) ; `db.list_conversations(pid, kind)` ne
 mélange jamais les deux onglets, et la mémoire du style de jeu n'est pas
 alimentée par les questions de règles.
 
+### Onglet Bracket (`/bracket`)
+
+```
+decklist (texte, .txt, deck ManaBox, bouton d'un deck généré)
+  → brackets.parse (sections : la réserve ne compte pas ; commandant déduit, sinon demandé)
+  → critères officiels : Game Changers, mana rapide, combos à 2 cartes (spellbook.py),
+    tours supplémentaires, déni de terrains   → un plancher de bracket par critère
+  → goldfish.simulate : tour de la 1re élimination / de la table → plancher de rythme
+  → verdict = max des planchers, affiché critère par critère
+  → /bracket/opinion (à la demande) : second avis LLM, CONSULTATIF
+```
+
 ### Modules (`app/`)
 
 | Module | Rôle |
@@ -160,6 +172,9 @@ alimentée par les questions de règles.
 | `chat.py` | Boucle agent (tools Anthropic sur les modules ci-dessus), tours en thread. `_agent_loop`/`start_turn` acceptent d'autres outils et un autre générateur : c'est ce que réutilise le juge. |
 | `rules.py` | Comprehensive Rules officielles : téléchargement du `.txt` lié sur magic.wizards.com/en/rules, parsing (règles numérotées, exemples, glossaire) en SQLite, index mémoire pour la recherche par mots-clés, `get_rule` (parent/chapitre/sous-règles), vérification mensuelle en thread. |
 | `judge.py` | Onglet Règles : agent « juge » (tools `search_rules`, `get_rule`, `lookup_glossary`, `lookup_card` + rulings Scryfall), réponse directe puis explication, citations `[702.19b]` re-vérifiées dans le corpus, rendu HTML des citations cliquables. Repli sans clé : recherche par mots-clés. |
+| `brackets.py` | Bracket Commander (règles du 14/12/2026) : listes officielles, critères, verdict, second avis LLM validé. |
+| `spellbook.py` | Client Commander Spellbook : combos contenues dans une liste + drapeaux par carte (déni de terrains, tour supplémentaire). |
+| `goldfish.py` | Simulation sans adversaire (déterministe, graine = la liste) : tour de la première élimination et de la victoire. |
 | `playerprofile.py` | Mémoire du style de jeu par profil (decks ManaBox + chats + formulaires) : synthèse LLM avec repli heuristique, stockée dans `meta` (`player_profile:<pid>`), rafraîchie en thread après chaque échange/import, injectée dans le system prompt du chat et affichée sur l'accueil. |
 | `buylist.py` | Liste d'achat gloutonne sous budget, prix EUR Cardmarket. |
 | `collection.py` | Enrichissement + recherche de la collection depuis le cache local uniquement. |
@@ -341,6 +356,19 @@ alimentée par les questions de règles.
     chargées » et l'onglet propose un import manuel — rien ne bloque.
     `MTG_BULK_AUTO_REFRESH=0` coupe TOUS les threads réseau de fond (bulk
     Scryfall et règles) : c'est ce que font les tests.
+
+16. **Le bracket est un calcul explicable, pas un avis.** Chaque critère donne un
+    plancher et les cartes responsables ; le verdict est leur maximum. Ce qui
+    relève de l'intention (thème du bracket 1, ultime de planeswalker, combo qui
+    exige un board) est marqué « à vérifier », jamais tranché en silence. La
+    simulation ne peut que RELEVER le bracket, et seulement si la partie médiane
+    bat l'attente officielle : mesurée sur les decks moyens d'EDHREC, sa médiane
+    distingue mal les brackets, donc un résultat lent ne prouve rien. L'avis du
+    LLM ne modifie jamais le verdict et ne peut citer que des cartes du deck.
+    Spellbook injoignable = combos « non vérifiées » et « au moins bracket N »,
+    jamais « aucune combo ». Les listes de `brackets.py` sont à mettre à jour à
+    chaque annonce officielle (`RULES_DATE`, `NEXT_REVIEW` : prochain point le
+    8 mars 2027) ; un écart avec les drapeaux Spellbook est signalé dans la page.
 
 ## Conventions
 

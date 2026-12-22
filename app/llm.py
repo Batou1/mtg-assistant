@@ -525,3 +525,40 @@ def deck_gameplan(commander_name: str, card_names: list[str], theme: str = "",
     user += f"Cartes clés du deck : {sample}"
     return chat_text(system, user, settings.anthropic_gameplan_max_tokens,
                      settings.effort_gameplan)
+
+
+def bracket_opinion(names: list[str], result: dict, brackets: dict) -> dict | None:
+    """Second opinion on a deck's bracket (app/brackets.py validates it).
+
+    The model gets the computed criteria so that it argues about the game plan
+    instead of re-deriving the Game Changer count from memory.
+    """
+    scale = "\n".join(
+        f"{b}. {i['name']} — {i['expect']} "
+        + (f"Environ {i['setup_turns']} tours de mise en place avant qu'un joueur perde."
+           if i["setup_turns"] else "Aucune attente de durée.")
+        for b, i in brackets.items())
+    system = (
+        "Tu es un expert Commander (Magic: the Gathering, multijoueur). Tu donnes un second "
+        "avis sur le bracket d'un deck, selon le système officiel du 14 décembre 2026 :\n"
+        + scale + "\n\n"
+        "Les critères de cartes (Game Changers, combos, tours supplémentaires, déni de "
+        "terrains) sont déjà calculés : ne les recompte pas. Une simulation simplifiée, qui "
+        "ignore les synergies et les capacités activées, est aussi fournie. Ton rôle est de "
+        "juger ce qu'elle ne voit pas : le plan de jeu, et les séquences les plus rapides "
+        "pour éliminer un joueur ou gagner.\n"
+        "N'utilise QUE des cartes de la liste. Donne des tours réalistes avec une bonne main, "
+        "pas une main miraculeuse, et compte le mana.\n"
+        'Format : {"bracket": 1-5, "summary": "2 à 4 phrases en français, tutoiement, texte '
+        'brut", "lines": [{"cards": ["Nom exact"], "turn": 6, "kills_table": false, "how": '
+        '"une phrase en français"}]} avec 1 à 4 séquences ; kills_table vaut true si toute la '
+        "table est éliminée, false si un seul joueur l'est."
+    )
+    facts = "\n".join(f"- {c['label']} : {c['found']}"
+                      + (f" ({', '.join(c['cards'])})" if c["cards"] else "")
+                      for c in result["criteria"])
+    user = (f"Commandant : {', '.join(result['commanders']) or 'inconnu'}\n"
+            f"Critères calculés :\n{facts}\n"
+            f"Bracket calculé : {result['verdict']['bracket']}\n"
+            f"Cartes du deck : {'; '.join(names)}")
+    return chat_json(system, user, settings.anthropic_max_tokens, settings.effort_bracket)

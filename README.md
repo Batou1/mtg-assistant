@@ -139,6 +139,19 @@ Card data comes from Scryfall's [bulk-data exports](https://scryfall.com/docs/ap
 (`app/bulk_data.py`), refreshed automatically in the background every 24h —
 see below. EDHREC pages are still resolved **on demand and cached** in SQLite.
 
+### Bracket analysis
+
+The **Bracket** tab rates a multiplayer Commander deck against the official
+bracket system as updated on December 14, 2026. It accepts a pasted list, a
+`.txt` file or one of your ManaBox decks, and generated decks have an *Analyser
+le bracket* button. The page shows a table of criteria against brackets (Game
+Changers, permanent fast mana, two-card combos, extra turns, mass land denial,
+pace) with the cards behind each result. Combos come from
+[Commander Spellbook](https://commanderspellbook.com), which receives the
+decklist. The earliest eliminations and wins come from a simplified simulation
+without opposition: it can raise the bracket when the deck is clearly fast, but a
+slow result proves nothing. With an API key, Claude can add an advisory opinion.
+
 ## Requirements
 
 - Python 3.11+
@@ -233,6 +246,8 @@ fresh from the API.
 | `MTG_ANTHROPIC_GAMEPLAN_MAX_TOKENS` | `4000`       | Commander game-plan budget (thinking included) |
 | `MTG_EFFORT_INTENT` / `_QUERY` / `_PROFILE` / `_GAMEPLAN` | `low` | Effort for wish parsing, FR→Scryfall query, play-style memory, game plan |
 | `MTG_EFFORT_DECK` / `_CHAT` / `_JUDGE` | `high`    | Effort for deck proposals (list, Limited, 60 cards), chat agent, rules judge |
+| `MTG_EFFORT_BRACKET` | `medium` | Effort for the advisory bracket opinion |
+| `MTG_BRACKET_GAMES` | `600` | Simulated games per bracket analysis |
 | `MTG_CHAT_MAX_TOOL_ITERS` | `6`                    | Max tool-call rounds per chat turn   |
 | `MTG_CHAT_HISTORY`   | `16`                        | Past messages replayed to the API    |
 | `MTG_LIMITED_DECK_SIZE` | `40`                     | Limited deck size (build-from-a-list) |

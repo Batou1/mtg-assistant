@@ -134,6 +134,7 @@ class Settings:
     effort_gameplan: str = os.environ.get("MTG_EFFORT_GAMEPLAN", "low")   # Commander game plan
     effort_deck: str = os.environ.get("MTG_EFFORT_DECK", "high")          # pool / limited / 60-card decks
     effort_chat: str = os.environ.get("MTG_EFFORT_CHAT", "high")          # deckbuilding chat agent
+    effort_bracket: str = os.environ.get("MTG_EFFORT_BRACKET", "medium")  # bracket second opinion
     effort_judge: str = os.environ.get("MTG_EFFORT_JUDGE", "high")        # rules judge agent
 
     # --- Iterative chat (Phase 3) ------------------------------------------
@@ -186,6 +187,15 @@ class Settings:
     )
     # How many rules a search tool call may return to the model.
     rules_search_limit: int = int(os.environ.get("MTG_RULES_SEARCH_LIMIT", "12"))
+
+    # --- Commander brackets (the "Bracket" tab) ------------------------------
+    # Commander Spellbook: combos contained in a decklist, plus its per-card
+    # mass-land-denial / extra-turn flags (app/spellbook.py).
+    spellbook_api: str = os.environ.get(
+        "MTG_SPELLBOOK_API", "https://backend.commanderspellbook.com")
+    # Goldfish games per analysis (app/goldfish.py): 600 keeps the median
+    # stable to the turn and stays around a second.
+    bracket_games: int = int(os.environ.get("MTG_BRACKET_GAMES", "600"))
 
     # --- Web research (Phase 2b; Brave Search complements curated sources) --
     brave_api_key: str = os.environ.get("MTG_BRAVE_API_KEY", "")

@@ -14,12 +14,12 @@ from markupsafe import escape as escape_html
 from starlette.concurrency import run_in_threadpool
 
 from . import (
-    analysis, bulk_data, chat, collection as collection_mod, commanders, db, deckgen, formats60,
+    analysis, brackets, bulk_data, chat, collection as collection_mod, commanders, db, deckgen, formats60,
     intent, judge, llm, manabox, nlquery, playerprofile, poolbuild, rules, scryquery, textutil,
 )
 from .config import settings
 
-APP_VERSION = "2.16"
+APP_VERSION = "2.17"
 
 logger = logging.getLogger(__name__)
 
@@ -517,6 +517,55 @@ async def build_from_list(
     _set_cookie(resp, COOKIE, profile["id"])
     _set_cookie(resp, CONV_COOKIE, conv_id)
     return resp
+
+
+# --- Commander bracket analysis -------------------------------------------
+
+def _bracket_page(request: Request, profile: dict, **extra) -> HTMLResponse:
+    ctx = _base_context(
+        request, profile, deck_choices=db.deck_names(profile["id"]),
+        llm_ok=llm.is_available(), brackets=brackets.BRACKETS,
+        rules_date=brackets.RULES_DATE, source_url=brackets.SOURCE_URL,
+        category_labels=brackets.CATEGORY_LABELS,
+        **{"text": "", "result": None, "chosen": [], **extra},
+    )
+    return _render(request, profile, "bracket.html", ctx)
+
+
+@app.get("/bracket", response_class=HTMLResponse)
+def bracket_page(request: Request):
+    return _bracket_page(request, current_profile(request))
+
+
+@app.post("/bracket", response_class=HTMLResponse)
+async def bracket_analyze(
+    request: Request,
+    text: str = Form(""),
+    deck: str = Form(""),
+    commander: list[str] = Form([]),
+    file: UploadFile | None = File(None),
+):
+    """Analyse a pasted list, an uploaded .txt, or one of the ManaBox decks."""
+    profile = current_profile(request)
+    if file is not None and file.filename:
+        content = await _read_upload(file)
+        if content is not None:
+            text = content.decode("utf-8-sig", errors="ignore")
+    elif deck and not text.strip():
+        text = brackets.deck_text(db.deck_memberships(profile["id"]).get(deck, []))
+    result = await run_in_threadpool(brackets.analyze, text, commander)
+    return _bracket_page(request, profile, text=text, result=result, chosen=commander)
+
+
+@app.post("/bracket/opinion", response_class=HTMLResponse)
+async def bracket_opinion(
+    request: Request, text: str = Form(""), commander: list[str] = Form([])
+):
+    """Claude's second opinion, as a fragment fetched by the result page: the
+    computed verdict must not wait for (nor depend on) an LLM call."""
+    data = await run_in_threadpool(brackets.opinion, text, commander)
+    return templates.TemplateResponse(
+        request, "_bracket_opinion.html", {"request": request, "opinion": data})
 
 
 # --- Iterative chat (Phase 3) --------------------------------------------

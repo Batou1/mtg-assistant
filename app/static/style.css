@@ -1222,3 +1222,39 @@ a.rule-ref:hover { background: var(--accent); color: var(--accent-ink); }
 /* The display rules above would otherwise beat the [hidden] attribute. */
 .rule-drawer[hidden], .rule-drawer-backdrop[hidden] { display: none; }
 @media (prefers-reduced-motion: reduce) { .rule-drawer { animation: none; } }
+
+/* --- Bracket analysis --------------------------------------------------- */
+.bracket-verdict { display: flex; gap: 24px; align-items: flex-start; }
+.bracket-verdict h1 { margin: 0 0 4px; }
+.bracket-number {
+  flex-shrink: 0; width: 96px; height: 96px; border-radius: var(--radius);
+  display: grid; place-items: center; background: var(--grad-accent); color: var(--accent-ink);
+  font-family: var(--font-display); font-weight: 800; font-size: 3.5rem; line-height: 1;
+}
+.bracket-reasons, .bracket-lines { padding-left: 18px; }
+.bracket-reasons li, .bracket-lines li { margin: 6px 0; }
+.bracket-lines .badge, .bracket-table .badge { white-space: nowrap; }
+.bracket-scroll { overflow-x: auto; }
+.bracket-table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 12px 0; }
+.bracket-table th, .bracket-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.bracket-table thead th { font-family: var(--font-display); }
+.bracket-table th span, .bracket-table td.cell span { display: block; font: 400 .75rem var(--font-body); color: var(--muted); white-space: nowrap; }
+.bracket-table td.cell { font-weight: 700; }
+.bracket-table .pass { color: var(--mg); }
+.bracket-table .fail { color: var(--danger); }
+.bracket-table .is-verdict { background: color-mix(in oklch, var(--accent) 12%, transparent); }
+.bracket-notes { font-size: .88rem; }
+.bracket-notes dt { font-weight: 700; margin-top: 12px; }
+.bracket-notes dd { margin: 2px 0 0; color: var(--muted); }
+.bracket-notes dd strong { color: var(--text); font-weight: 600; }
+.bracket-setup { list-style: none; padding: 0; display: grid; gap: 8px; font-size: .9rem; }
+.bracket-setup li { display: grid; grid-template-columns: 220px 1fr 52px; gap: 12px; align-items: center; color: var(--muted); }
+.bracket-setup li.is-verdict { color: var(--text); font-weight: 600; }
+.bracket-form { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
+.bracket-link { margin-top: 12px; }
+@media (max-width: 600px) {
+  .bracket-verdict { gap: 14px; }
+  .bracket-number { width: 60px; height: 60px; font-size: 2.2rem; }
+  .bracket-setup li { grid-template-columns: 1fr 52px; }
+  .bracket-setup .bar { grid-column: 1 / -1; grid-row: 2; }
+}
