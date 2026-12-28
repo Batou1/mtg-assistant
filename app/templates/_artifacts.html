@@ -472,7 +472,7 @@
       <button type="button" class="copy-btn" onclick="mtgCopyDecklist(this)">📋 Copier dans le presse-papier</button>
     </details>
     {% if data.invalid %}
-    <p class="notice info small">{{ data.invalid|length }} carte(s) du pool non reconnues sur Scryfall, ignorées.</p>
+    <p class="notice info small">{{ data.invalid|length }} carte(s) ignorées, introuvables sur Scryfall ou illégales dans ce format : {{ data.invalid|join(", ") }}.</p>
     {% endif %}
   </section>
 {% endmacro %}

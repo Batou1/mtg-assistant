@@ -161,7 +161,7 @@ ManaBox decks or a list pasted in the conversation, and test cuts or additions
 
 - Python 3.11+
 - An **Anthropic API key** for the LLM (intent parsing, 60-card archetypes, deck
-  game-plans). Uses **`claude-opus-5-5`** by default — strong card-pool
+  game-plans). Uses **`claude-opus-5-6`** by default — strong card-pool
   knowledge and French. Thinking depth is set per task (`MTG_EFFORT_*`). Put it in `.env`:
 
   ```bash
@@ -247,7 +247,7 @@ fresh from the API.
 | `MTG_FINDER_POOL`    | `30`                        | Finder candidates resolved + filtered |
 | `MTG_FINDER_LIMIT`   | `8`                         | Finder commanders scored + shown     |
 | `ANTHROPIC_API_KEY`  | *(empty)*                   | Anthropic API key (read by the SDK)  |
-| `MTG_ANTHROPIC_MODEL`| `claude-opus-5-5`           | Claude model used for all LLM tasks  |
+| `MTG_ANTHROPIC_MODEL`| `claude-opus-5-6`           | Claude model used for all LLM tasks  |
 | `MTG_ANTHROPIC_GAMEPLAN_MAX_TOKENS` | `4000`       | Commander game-plan budget (thinking included) |
 | `MTG_EFFORT_INTENT` / `_QUERY` / `_PROFILE` / `_GAMEPLAN` | `low` | Effort for wish parsing, FR→Scryfall query, play-style memory, game plan |
 | `MTG_EFFORT_DECK` / `_CHAT` / `_JUDGE` | `high`    | Effort for deck proposals (list, Limited, 60 cards), chat agent, rules judge |

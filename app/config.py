@@ -106,8 +106,8 @@ class Settings:
 
     # --- LLM (Anthropic / Claude) ------------------------------------------
     # The API key is read by the SDK from ANTHROPIC_API_KEY (kept in .env).
-    anthropic_model: str = os.environ.get("MTG_ANTHROPIC_MODEL", "claude-opus-5-5")
-    # Opus 5.5 always runs adaptive thinking (it cannot be disabled) and
+    anthropic_model: str = os.environ.get("MTG_ANTHROPIC_MODEL", "claude-opus-5-6")
+    # Opus 5.6 always runs adaptive thinking (it cannot be disabled) and
     # thinking tokens count against max_tokens, so the budget must leave room
     # for BOTH the (invisible) reasoning and the actual text. 2700 proved too
     # tight: on hard prompts the whole budget went to thinking and the
@@ -123,7 +123,7 @@ class Settings:
     anthropic_gameplan_max_tokens: int = int(
         os.environ.get("MTG_ANTHROPIC_GAMEPLAN_MAX_TOKENS", "4000"))
     # Thinking depth per task (output_config.effort: low|medium|high|xhigh|max).
-    # Effort is the only depth control on Opus 5.5 (thinking cannot be turned
+    # Effort is the only depth control on Opus 5.6 (thinking cannot be turned
     # off) and its API default is "medium", so every call states its level.
     # Short structured transforms stay "low" (faster, cheaper, no measurable
     # gain from deeper thinking); choosing cards and reasoning over the rules

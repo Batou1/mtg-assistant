@@ -390,3 +390,42 @@ def test_bonus_recommends_owned_and_buy(monkeypatch):
     buy_names = {c["name"] for c in bonus["buy"]}
     assert "Fireblast" in buy_names
     assert bonus["buy_total_eur"] == 2.5
+
+
+def _krenko_pool(monkeypatch, basics, llm_deck=None):
+    legal = {"commander": "legal"}
+    pool = {"krenko, mob boss": _card("Krenko, Mob Boss", "Legendary Creature — Goblin", legal=legal),
+            "mountain": _card("Mountain", "Basic Land — Mountain", legal=legal),
+            "snow-covered mountain": _card("Snow-Covered Mountain", "Basic Snow Land — Mountain", legal=legal),
+            **{f"goblin {i}": _card(f"Goblin {i}", legal=legal) for i in range(62)}}
+    monkeypatch.setattr(scryfall, "resolve_cards", lambda names, client=None: (
+        {n.lower(): pool[n.lower()] for n in names if n.lower() in pool}, []))
+    monkeypatch.setattr(llm, "is_available", lambda: llm_deck is not None)
+    monkeypatch.setattr(llm, "pool_deck", lambda *a: llm_deck)
+    items = [("Krenko, Mob Boss", 1)] + [(f"Goblin {i}", 1) for i in range(62)] + basics
+    return poolbuild.build_from_pool(items, "commander", {}, with_bonus=False)
+
+
+def test_commander_basics_are_not_singletons(monkeypatch):
+    """Regression: a listed basic became "1 Mountain" beside the filled ones."""
+    deck = _krenko_pool(monkeypatch, [("Mountain", 37)])
+    assert deck["lands"]["basics"] == [{"name": "Mountain", "qty": 37, "is_basic": True}]
+    assert deck["lands"]["nonbasic"] == [] and deck["sideboard"] == []
+    assert deck["counts"]["total"] == 100
+
+
+def test_basics_picked_by_the_model_keep_their_ratio(monkeypatch):
+    main = [{"name": f"Goblin {i}", "count": 1} for i in range(62)]
+    deck = _krenko_pool(monkeypatch, [("Mountain", 1), ("Snow-Covered Mountain", 1)], {
+        "commander": "Krenko, Mob Boss", "colors": ["R"], "basic_lands": {},
+        "main_deck": main + [{"name": "Snow-Covered Mountain", "count": 37}]})
+    assert deck["lands"]["basics"] == [
+        {"name": "Snow-Covered Mountain", "qty": 37, "is_basic": True}]
+
+
+def test_unknown_and_illegal_cards_are_told_apart(monkeypatch):
+    pool = {"banned": _card("Banned", legal={"modern": "banned"})}
+    monkeypatch.setattr(scryfall, "resolve_cards", lambda names, client=None: (pool, ["Typo"]))
+    monkeypatch.setattr(llm, "is_available", lambda: False)
+    deck = poolbuild.build_from_pool([("Banned", 1), ("Typo", 1)], "modern", {}, with_bonus=False)
+    assert deck["invalid"] == ["Banned", "Typo"] and deck["unknown"] == ["Typo"]

@@ -106,6 +106,13 @@ _SECTION_RE = re.compile(
     r"maybe ?board|considering|tokens?)\s*:?\s*(?:\(\d+\))?\s*:?$", re.I)
 _SKIPPED_SECTIONS = ("side", "maybe", "considering", "token", "companion")
 
+DECK_SIZE = 100
+# Basics added to an incomplete manabase stop there: beyond, what is missing is
+# spells. Lists missing more cards than that are not decks to complete.
+_MAX_LANDS = 40
+_MAX_FILLED_LANDS = 40
+_BASICS = {"W": "Plains", "U": "Island", "B": "Swamp", "R": "Mountain", "G": "Forest"}
+
 MIN_CARDS_FOR_PACE = 80
 MIN_LANDS_FOR_PACE = 20
 
@@ -176,6 +183,15 @@ def _resolve(names: list[str]) -> tuple[dict, list[str]]:
     return cards, [n for n in names if scryfall.norm_name(n) not in cards]
 
 
+def _canonical(name: str, cards: dict) -> str:
+    """Scryfall's name for ``name``; ``cards`` learns the new key if it differs."""
+    card = cards.get(scryfall.norm_name(name))
+    if not card or scryfall.norm_name(card["name"]) == scryfall.norm_name(name):
+        return name
+    cards[scryfall.norm_name(card["name"])] = card
+    return card["name"]
+
+
 def _find_commanders(deck: dict, cards: dict, chosen: list[str],
                      ask: bool = False) -> tuple[list[str], list[str]]:
     """``(commanders, candidates to choose from)``: exactly one is non-empty,
@@ -205,6 +221,54 @@ def _find_commanders(deck: dict, cards: dict, chosen: list[str],
                 if colors <= set(scryfall.color_identity(cards[scryfall.norm_name(n)]))]
     candidates = covering or candidates
     return (candidates, []) if len(candidates) == 1 else ([], candidates)
+
+
+def _land_type(card: dict) -> str:
+    """``"basic"``, ``"land"`` or ``""``, from the front face."""
+    front = (card.get("type_line") or "").split("//")[0]
+    return "" if "Land" not in front else "basic" if "Basic" in front else "land"
+
+
+def _missing_basics(main, commanders, cards, missing: int) -> dict[str, int]:
+    """``{basic land: copies}`` completing a deck whose basics are under-counted.
+
+    Many ManaBox collections hold one copy of each basic, whatever the deck
+    really plays: the export then says "1 Mountain", and the true number exists
+    nowhere in it. Split by the coloured symbols of the spells."""
+    spells = [(cards[scryfall.norm_name(n)], q) for n, q in main
+              if not _land_type(cards[scryfall.norm_name(n)])]
+    lands = sum(q for n, q in main if _land_type(cards[scryfall.norm_name(n)]))
+    # Several copies of several spells: a 60-card deck, not an incomplete Commander.
+    if not 0 < missing <= _MAX_FILLED_LANDS or sum(1 for _c, q in spells if q > 1) > 1:
+        return {}
+    count = min(missing, _MAX_LANDS - lands)
+    if count <= 0:
+        return {}
+    leaders = [cards[scryfall.norm_name(n)] for n in commanders]
+    identity = {c for card in leaders or [c for c, _q in spells]
+                for c in scryfall.color_identity(card)}
+    names = [_BASICS[c] for c in _BASICS if c in identity] or ["Wastes"]
+    pips = "".join(scryfall.mana_cost(c) for c in leaders + [c for c, _q in spells])
+    weights = {n: 1 + sum(c in symbol for symbol in re.findall(r"\{([^}]*)\}", pips))
+               for c, n in _BASICS.items() if n in names} or {"Wastes": 1}
+    total = sum(weights.values())
+    added = {n: count * w // total for n, w in weights.items()}
+    for n in sorted(weights, key=lambda n: -(count * weights[n] % total))[:count - sum(added.values())]:
+        added[n] += 1
+    return {n: q for n, q in added.items() if q}
+
+
+def _add_basics(main, added: dict[str, int], cards: dict) -> list[tuple[str, int]]:
+    left = dict(added)
+    out = [(n, q + left.pop(n, 0)) for n, q in main]
+    for name in left:
+        color = next((c for c, n in _BASICS.items() if n == name), None)
+        # Good enough for the simulation, and never worth a network call.
+        cards.setdefault(scryfall.norm_name(name), {
+            "name": name, "type_line": f"Basic Land — {name}", "cmc": 0, "keywords": [],
+            "oracle_text": f"({{T}}: Add {{{color or 'C'}}}.)", "produced_mana": [color or "C"],
+            "color_identity": [color] if color else [], "legalities": {"commander": "legal"}})
+    return out + list(left.items())
 
 
 # --- Criteria ------------------------------------------------------------
@@ -437,11 +501,14 @@ def _verdict(criteria: list[dict]) -> dict:
     }
 
 
-def analyze(text: str, chosen: list[str] | None = None, ask: bool = False) -> dict:
+def analyze(text: str, chosen: list[str] | None = None, ask: bool = False,
+            size: int = DECK_SIZE) -> dict:
     """Full analysis of a pasted decklist.
 
     Returns ``{"error": …}``, ``{"candidates": [...]}`` when the commander has to
     be picked by the user, or the result rendered by ``bracket.html``.
+    ``size`` is the number of cards the list should hold: basic lands are added
+    up to it when they are visibly under-counted, and the result says so.
     """
     deck = parse(text)
     chosen = [c.strip() for c in chosen or [] if c and c.strip()]
@@ -452,6 +519,13 @@ def analyze(text: str, chosen: list[str] | None = None, ask: bool = False) -> di
     cards, not_found = _resolve(all_names)
     if not cards:
         return {"error": "Aucune de ces cartes n'existe sur Scryfall."}
+    # From here on, names are Scryfall's: the official lists are matched by name,
+    # and an export may spell them otherwise or use a printed alias.
+    not_found_qty = sum(q for n, q in deck["main"] if scryfall.norm_name(n) not in cards)
+    chosen = [_canonical(n, cards) for n in chosen]
+    deck = {**deck, "commanders": [_canonical(n, cards) for n in deck["commanders"]],
+            "main": [(_canonical(n, cards), q) for n, q in deck["main"]],
+            "isolated": [[_canonical(n, cards) for n in b] for b in deck["isolated"]]}
     commanders, candidates = _find_commanders(deck, cards, chosen, ask)
     if candidates:
         return {"candidates": candidates}
@@ -459,6 +533,9 @@ def analyze(text: str, chosen: list[str] | None = None, ask: bool = False) -> di
     leader_keys = {scryfall.norm_name(c) for c in commanders}
     main = [(n, q) for n, q in deck["main"]
             if scryfall.norm_name(n) in cards and scryfall.norm_name(n) not in leader_keys]
+    counted = sum(q for _n, q in main) + len(commanders)
+    added = _missing_basics(main, commanders, cards, size - counted - not_found_qty)
+    main = _add_basics(main, added, cards)
     names = commanders + [n for n, _q in main]
 
     book = spellbook.analyze(main, commanders)
@@ -489,9 +566,21 @@ def analyze(text: str, chosen: list[str] | None = None, ask: bool = False) -> di
         "commanders": commanders,
         "image": scryfall.image(cards[scryfall.norm_name(commanders[0])]) if commanders else None,
         "game_changers": found, "combos": shown, "total": total,
-        "warnings": _warnings(names, cards, flags, total, commanders, not_found),
+        "lands_added": added,
+        "warnings": _land_note(added, counted + not_found_qty)
+        + _warnings(names, cards, flags, total, commanders, not_found),
         "unrecognized": deck["unrecognized"],
     }
+
+
+def _land_note(added: dict[str, int], counted: int) -> list[str]:
+    if not added:
+        return []
+    count = sum(added.values())
+    detail = ", ".join(f"{q} {n}" for n, q in added.items())
+    return [f"La liste ne compte que {counted} cartes : {count} terrain{'s' if count > 1 else ''} "
+            f"de base ajouté{'s' if count > 1 else ''} pour l'analyse ({detail}). Pour le compte "
+            "exact, corrige les quantités dans ManaBox ou colle l'export texte du deck."]
 
 
 def _warnings(names, cards, flags, total, commanders, not_found) -> list[str]:

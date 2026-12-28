@@ -41,12 +41,12 @@ un message explicite.
 ## Stack et architecture
 
 FastAPI + Jinja2 (rendu serveur, pas de build JS) + SQLite (`data/app.db`) + httpx.
-LLM : API Anthropic (`claude-opus-5-5` par défaut, `MTG_ANTHROPIC_MODEL` pour changer).
+LLM : API Anthropic (`claude-opus-5-6` par défaut, `MTG_ANTHROPIC_MODEL` pour changer).
 Réflexion adaptative toujours active ; sa profondeur est réglée **par tâche** via
 `output_config.effort` (`settings.effort_*`, env `MTG_EFFORT_*`) : `low` pour les
 transformations courtes (intent, requête Scryfall, mémoire du style, plan de jeu),
 `high` pour choisir des cartes (pool/Limité/60 cartes), le chat et le juge. Tout
-nouvel appel LLM passe un effort explicite (le défaut d'Opus 5.5 est `medium`) et un
+nouvel appel LLM passe un effort explicite (le défaut d'Opus 5.6 est `medium`) et un
 `max_tokens` qui couvre la réflexion EN PLUS du texte (sinon réponse vide).
 Un seul worker uvicorn ; l'état en mémoire (caches, registre `_inflight` du chat)
 suppose ce déploiement mono-process.
@@ -231,6 +231,10 @@ decklist (texte, .txt, deck ManaBox, bouton d'un deck généré)
    `name.split("//")[0].strip().lower()` (face avant, minuscules). C'est la clé de
    la table `cards`, de `owned_name_keys`, des pools… Toute comparaison de noms
    doit passer par cette normalisation (helper `_norm` dans plusieurs modules).
+   `scryfall.resolve_cards` répond sous le nom demandé ET sous cette clé. Il interroge
+   Scryfall par la face avant (la forme « A // B » est refusée en lot), tolère accents et
+   apostrophes, et ne croit la recherche approximative que si la carte porte vraiment le
+   nom demandé. L'édition n'identifie jamais une carte : `parsing` la retire.
 
 5. **Deux contraintes budgétaires indépendantes** : `budget_eur` (total) et
    `max_card_price_eur` (plafond par carte). Elles se propagent ensemble partout
@@ -374,7 +378,9 @@ decklist (texte, .txt, deck ManaBox, bouton d'un deck généré)
     (Exhibition, Battlecruiser, Clash, High-Power, Unlimited), le numéro en second.
     L'export ManaBox ne dit pas qui est le commandant : il est déduit de
     l'identité de couleur du deck, sinon demandé, et le choix du joueur est
-    mémorisé par deck dans `meta` (`bracket_commanders:<pid>`). Un écart avec les drapeaux Spellbook est signalé dans la page.
+    mémorisé par deck dans `meta` (`bracket_commanders:<pid>`). Des terrains de base
+    sous-comptés (souvent un exemplaire de chaque dans ManaBox) sont complétés jusqu'à
+    100 cartes (`_missing_basics`), toujours signalé dans `warnings`, jamais en silence. Un écart avec les drapeaux Spellbook est signalé dans la page.
 
 ## Conventions
 

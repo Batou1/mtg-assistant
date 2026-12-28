@@ -7,7 +7,9 @@ either form in a decklist resolves. Cards are also cached under "id:<uuid>" so
 ManaBox rows (which carry a Scryfall id) resolve to an exact printing.
 """
 import json
+import re
 import time
+import unicodedata
 
 import httpx
 
@@ -45,6 +47,50 @@ def _key(name: str) -> str:
     return name.strip().lower()
 
 
+# "Fire // Ice" and "Fire / Ice", but not "SP//dr, Piloted by Peni".
+_FACES_RE = re.compile(r"\s+//?\s+")
+
+
+def _front(name: str) -> str:
+    return _FACES_RE.split(name.strip())[0]
+
+
+def _loose(name: str) -> str:
+    """Spelling-insensitive form: accents, ligatures, punctuation and case differ
+    between exporters ("Lim-Dul's Vault", curly apostrophes, "Æther Vial")."""
+    name = name.lower().replace("æ", "ae").replace("œ", "oe")
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", name))
+
+
+def _same_card(name: str, card: dict) -> bool:
+    """False when ``name`` spells both faces and ``card`` merely shares the first
+    one. Reversible printings repeat it ("Krark's Thumb // Krark's Thumb")."""
+    faces = {_loose(f) for f in _FACES_RE.split(name.strip())}
+    return (len(faces) == 1 or _loose(name) == _loose(card.get("name") or ""))
+
+
+# Lookups one by one are slow: only a few names per call ever need them.
+_MAX_NAMED_LOOKUPS = 25
+
+
+def _named(conn: httpx.Client, name: str) -> dict | None:
+    """Last resort for a name the batch endpoint refuses: some two-faced cards,
+    and printed names that differ from the card's ("Godzilla, King of the
+    Monsters"). Scryfall's fuzzy match also guesses ("Sol Rng" gives "Oathsworn
+    Giant"), so the answer counts only if it really bears the requested name."""
+    try:
+        resp = conn.get(f"{settings.scryfall_api}/cards/named", params={"fuzzy": name})
+    except httpx.HTTPError:
+        return None
+    if resp.status_code >= 400:
+        return None
+    card = resp.json()
+    names = [card.get(k) for k in ("name", "flavor_name", "printed_name")]
+    for face in card.get("card_faces") or []:
+        names += [face.get(k) for k in ("name", "flavor_name", "printed_name")]
+    return card if _loose(name) in {_loose(n) for n in names if n} else None
+
+
 def _chunks(seq, size):
     for i in range(0, len(seq), size):
         yield seq[i : i + size]
@@ -60,6 +106,14 @@ def _register(card: dict, results: dict) -> None:
         results.setdefault(front, card)
     if card.get("id"):
         db.set_card(f"id:{card['id']}", card)
+
+
+def _alias(name: str, card: dict, results: dict) -> None:
+    """Make ``card`` answer to ``name`` as the list spells it, cache included."""
+    if _key(name) not in results:
+        db.set_card(_key(name), card)
+        results[_key(name)] = card
+    results.setdefault(norm_name(name), card)
 
 
 def _client(client: httpx.Client | None):
@@ -167,6 +221,8 @@ def resolve_cards(names, client: httpx.Client | None = None):
 
     Returns (results, not_found) where results maps a lowercased name to the
     Scryfall card dict and not_found is the list of names Scryfall did not match.
+    Every match is available under the requested name AND under its ``norm_name``
+    (front face), whatever form the list used.
     Digital-only printings are swapped for a paper one (see ``_ensure_paper``).
     """
     results: dict[str, dict] = {}
@@ -174,8 +230,13 @@ def resolve_cards(names, client: httpx.Client | None = None):
 
     for name in names:
         cached = db.get_card(_key(name))
+        if cached is None and _front(name) != name.strip():
+            cached = db.get_card(_key(_front(name)))
+            if cached is not None and not _same_card(name, cached):
+                cached = None
         if cached is not None:
             results[_key(name)] = cached
+            results.setdefault(norm_name(name), cached)
         else:
             missing.append(name)
 
@@ -184,10 +245,12 @@ def resolve_cards(names, client: httpx.Client | None = None):
         _ensure_paper(results, client)
         return results, not_found
 
+    by_loose: dict[str, dict] = {}
     conn, owns = _client(client)
     try:
         for batch in _chunks(missing, 75):
-            identifiers = [{"name": n} for n in batch]
+            # The endpoint knows two-faced cards by their front face only.
+            identifiers = [{"name": _front(n)} for n in batch]
             payload = _post_collection(conn, identifiers)
             if payload is None:
                 # Malformed/empty batch (e.g. messy import data): don't let one
@@ -196,9 +259,25 @@ def resolve_cards(names, client: httpx.Client | None = None):
                 continue
             for card in payload.get("data", []):
                 _register(card, results)
-            for nf in payload.get("not_found", []):
-                not_found.append(nf.get("name", str(nf)) if isinstance(nf, dict) else str(nf))
+                by_loose[_loose(card["name"])] = card
+                by_loose.setdefault(_loose(_front(card["name"])), card)
+            for name in batch:
+                # The answer is spelled Scryfall's way, not always the list's.
+                card = (results.get(_key(name)) or by_loose.get(_loose(name))
+                        or by_loose.get(_loose(_front(name))))
+                if card is None or not _same_card(name, card):
+                    not_found.append(name)
+                    continue
+                _alias(name, card, results)
             time.sleep(settings.request_delay)
+        for name in not_found[:_MAX_NAMED_LOOKUPS]:
+            # Else the front face alone: some exports translate the other one.
+            card = _named(conn, name) or by_loose.get(_loose(_front(name)))
+            time.sleep(settings.request_delay)
+            if card is not None:
+                _register(card, results)
+                _alias(name, card, results)
+                not_found = [n for n in not_found if n != name]
         _ensure_paper(results, conn)
     finally:
         if owns:

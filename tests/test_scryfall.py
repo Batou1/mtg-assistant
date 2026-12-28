@@ -116,3 +116,71 @@ def test_paper_results_are_left_alone(sf):
     resolved, _nf = scryfall.resolve_cards(["Mishra's Workshop"], client=client)
     assert resolved["mishra's workshop"]["id"] == "paper-1"
     assert client.queries == []
+
+
+class _Scryfall:
+    """Batch + named endpoints over a small set of cards, front-face matching
+    like the real one ("Fire // Ice" is refused, "Fire" is not)."""
+
+    def __init__(self, *cards, fuzzy=None):
+        self.cards, self.fuzzy, self.named = cards, fuzzy or {}, []
+
+    def post(self, url, json=None):
+        found = [c for i in json["identifiers"] for c in self.cards
+                 if i["name"].lower() in (c["name"].lower(), c.get("alias"),
+                                          c["name"].split(" // ")[0].lower())]
+        resp = _Resp({"data": found, "not_found": []})
+        resp.raise_for_status = lambda: None
+        return resp
+
+    def get(self, url, params=None):
+        self.named.append(params["fuzzy"])
+        card = self.fuzzy.get(params["fuzzy"])
+        return _Resp(card or {}, 200 if card else 404)
+
+
+def _paper(name, **extra):
+    return {"id": name, "name": name, "games": ["paper"], **extra}
+
+
+@pytest.mark.parametrize("asked", ["Fire // Ice", "Fire / Ice", "Fire"])
+def test_two_faced_cards_resolve_in_every_form(sf, asked):
+    scryfall, _db = sf
+    client = _Scryfall(_paper("Fire // Ice"))
+    for _ in range(2):   # from the API, then from the cache
+        found, missing = scryfall.resolve_cards([asked], client=client)
+        assert missing == []
+        assert found[asked.lower()]["name"] == found[scryfall.norm_name(asked)]["name"] == "Fire // Ice"
+
+
+def test_bulk_cached_two_faced_card_is_found_by_front_key(sf):
+    scryfall, db = sf
+    db.set_card("fire // ice", _paper("Fire // Ice"))
+    assert "fire" in scryfall.resolve_cards(["Fire // Ice"])[0]
+
+
+def test_spelling_differences_still_match(sf):
+    scryfall, _db = sf
+    client = _Scryfall(_paper("Lim-Dûl's Vault", alias="lim-dul’s vault"))
+    found, missing = scryfall.resolve_cards(["Lim-Dul’s Vault"], client=client)
+    assert missing == [] and found["lim-dul’s vault"]["name"] == "Lim-Dûl's Vault"
+
+
+def test_printed_alias_is_accepted_but_a_guess_is_not(sf):
+    scryfall, _db = sf
+    client = _Scryfall(fuzzy={
+        "Godzilla, King of the Monsters": _paper(
+            "Zilortha, Strength Incarnate", flavor_name="Godzilla, King of the Monsters"),
+        "Sol Rng": _paper("Oathsworn Giant")})
+    found, missing = scryfall.resolve_cards(
+        ["Godzilla, King of the Monsters", "Sol Rng"], client=client)
+    assert found["godzilla, king of the monsters"]["name"] == "Zilortha, Strength Incarnate"
+    assert missing == ["Sol Rng"]
+
+
+def test_single_card_does_not_stand_in_for_a_split_card(sf):
+    scryfall, db = sf
+    db.set_card("bind", _paper("Bind"))
+    client = _Scryfall(_paper("Bind"), fuzzy={"Bind // Free": _paper("Bind // Free")})
+    found, _missing = scryfall.resolve_cards(["Bind // Free"], client=client)
+    assert found["bind // free"]["name"] == "Bind // Free"

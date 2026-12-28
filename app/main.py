@@ -19,7 +19,7 @@ from . import (
 )
 from .config import settings
 
-APP_VERSION = "2.18"
+APP_VERSION = "2.19"
 
 logger = logging.getLogger(__name__)
 
