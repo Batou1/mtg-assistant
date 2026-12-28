@@ -301,3 +301,44 @@ def test_pasted_list_page(client, analyze):
 def test_opinion_fragment_without_key(client):
     resp = client.post("/bracket/opinion", data={"text": "1 Boss"})
     assert resp.status_code == 200 and "pas pu donner d'avis" in resp.text
+
+
+def _undercounted(monkeypatch, spells=62, extra=()):
+    """A black-red Commander list holding one copy of each basic."""
+    monkeypatch.setitem(SPECIAL, "boss", {**SPECIAL["boss"], "color_identity": ["B", "R"]})
+    for name in ("Swamp", "Mountain"):
+        monkeypatch.setitem(SPECIAL, name.lower(), _card(name, f"Basic Land — {name}", cmc=0))
+    for i in range(spells):
+        monkeypatch.setitem(SPECIAL, f"spell {i}", _card(
+            f"Spell {i}", mana_cost="{R}" if i % 4 else "{1}{B}"))
+    lines = [f"1 Spell {i}" for i in range(spells)] + ["1 Swamp", "1 Mountain", *extra]
+    return "Commander\n1 Boss\n\nDeck\n" + "\n".join(lines)
+
+
+def test_undercounted_basics_are_completed_and_said(analyze, monkeypatch):
+    result = analyze(text=_undercounted(monkeypatch))
+    assert result["total"] == 100 and sum(result["lands_added"].values()) == 35
+    assert result["lands_added"]["Mountain"] > result["lands_added"]["Swamp"] > 5
+    assert result["pace"]                      # 2 lands alone could not be simulated
+    assert "ne compte que 65 cartes" in result["warnings"][0]
+
+
+def test_basics_are_not_added_without_reason(analyze, monkeypatch):
+    full = analyze(text=_undercounted(monkeypatch, extra=["35 Mountain"]))
+    assert full["lands_added"] == {} and full["warnings"] == []
+    # Unknown cards are cards of the deck, not missing lands.
+    text = _undercounted(monkeypatch, extra=["34 Mountain", "1 Nonexistent"])
+    assert analyze(text=text)["lands_added"] == {}
+    # Cutting a card in the chat does not call for a land.
+    text = _undercounted(monkeypatch, spells=61, extra=["35 Mountain"])
+    assert B.analyze(text, size=99)["lands_added"] == {}
+    # A 60-card deck, or a few cards, is not an incomplete Commander deck.
+    text = _undercounted(monkeypatch, spells=0, extra=[f"4 Spell X{i}" for i in range(15)])
+    assert analyze(text=text)["lands_added"] == {}
+    assert analyze("Filler")["lands_added"] == {}
+
+
+def test_printed_alias_counts_as_the_real_card(analyze, monkeypatch):
+    monkeypatch.setitem(SPECIAL, "alias of rhystic", _card("Rhystic Study", "Enchantment"))
+    result = analyze("Alias of Rhystic")
+    assert [g["name"] for g in result["game_changers"]] == ["Rhystic Study"]

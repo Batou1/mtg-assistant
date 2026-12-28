@@ -1071,6 +1071,11 @@ def _pool_summary(deck: dict) -> str:
     return text
 
 
+def _name_list(names: list[str], limit: int = 15) -> str:
+    more = f" et {len(names) - limit} autres" if len(names) > limit else ""
+    return ", ".join(names[:limit]) + more + "."
+
+
 def build_pool_artifact(pool_items, fmt: str, intent: dict,
                         profile_id: int | None = None) -> tuple[dict, dict]:
     """Build a deck from a card list and wrap it as a chat artifact.
@@ -1186,8 +1191,10 @@ def _exec_analyze_bracket(args: dict, profile_id: int, ctx: dict | None = None):
         # The original commander still leads the edited list, unless it is cut.
         leaders = chosen or (result or {}).get("commanders") or []
         cut = {_norm(n) for n in remove}
-        result = brackets.analyze(text, [c for c in leaders if _norm(c) not in cut])
         gone = [n for n in remove if n not in missing]
+        # A cut must not be read as a missing land.
+        result = brackets.analyze(text, [c for c in leaders if _norm(c) not in cut],
+                                  size=brackets.DECK_SIZE - len(gone) + len(add))
         title += "".join(f" ({word} {', '.join(names)})"
                          for word, names in (("sans", gone), ("avec", add)) if names)
 
@@ -1701,10 +1708,12 @@ def create_pool_conversation(profile_id: int, pool_items, fmt: str, intent: dict
     if deck.get("archetype", {}).get("strategy"):
         intro += "\n\n" + deck["archetype"]["strategy"]
     if invalid:
-        intro += (
-            f"\n\n{len(invalid)} carte(s) de la liste n'ont pas été reconnues sur "
-            "Scryfall (ou illégales dans ce format) et ont été ignorées."
-        )
+        unknown = deck.get("unknown") or []
+        illegal = [n for n in invalid if n not in unknown]
+        if unknown:
+            intro += "\n\nCartes introuvables sur Scryfall, ignorées : " + _name_list(unknown)
+        if illegal:
+            intro += "\n\nCartes illégales dans ce format, ignorées : " + _name_list(illegal)
     intro += (
         "\n\nDis-moi si tu veux ajuster (autres couleurs, plus agressif, un thème "
         "précis, un autre format) ou pose-moi des questions sur le deck."

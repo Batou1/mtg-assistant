@@ -131,6 +131,10 @@ def _is_land(card: dict) -> bool:
     return "Land" in _first_face_type(card)
 
 
+def _is_basic(card: dict) -> bool:
+    return _is_land(card) and "Basic" in _first_face_type(card)
+
+
 def _is_creature(card: dict) -> bool:
     return "Creature" in _first_face_type(card)
 
@@ -296,13 +300,17 @@ def _heuristic_select(pool: list[dict], spec: FormatSpec, intent: dict) -> dict:
 
 # --- Land maths ----------------------------------------------------------
 
-def _distribute_basics(colors: list[str], count: int, model_basics: dict | None) -> list[tuple[str, int]]:
-    """Split ``count`` basic lands across colours, honouring the model's ratio."""
+def _distribute_basics(colors: list[str], count: int, model_basics: dict | None,
+                       allowed: set[str] | None = None) -> list[tuple[str, int]]:
+    """Split ``count`` basic lands across colours, honouring the model's ratio.
+
+    ``allowed`` restricts the names of ``model_basics`` (snow basics included)."""
+    allowed = _BASIC_NAMES if allowed is None else allowed
     if count <= 0:
         return []
     weights: dict[str, int] = {}
     for name, c in (model_basics or {}).items():
-        if name in _BASIC_NAMES:
+        if name in allowed:
             try:
                 w = int(c)
             except (TypeError, ValueError):
@@ -363,10 +371,13 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
     merged: dict[str, dict] = {}
     order: list[str] = []
     invalid: list[str] = []
+    unknown: list[str] = []  # the part of ``invalid`` that is not a legality matter
     for name, qty in pool_items:
         card = resolved.get(_norm(name))
         if not card or (spec.legality_format and not scryfall.legal_in(card, spec.legality_format)):
             invalid.append(name)
+            if not card:
+                unknown.append(name)
             continue
         key = _norm(card["name"])
         if key in merged:
@@ -386,6 +397,7 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
 
     # Ground the selection: keep only pool cards, clamp copies to availability.
     chosen: list[dict] = []
+    picked_basics: dict[str, int] = {}
     seen: set[str] = set()
     for item in selection.get("main_deck") or []:
         name = item.get("name") if isinstance(item, dict) else item
@@ -399,6 +411,12 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
             count = int(raw_count)
         except (TypeError, ValueError):
             count = 1
+        if spec.add_basics and _is_basic(entry["card"]):
+            # Neither singleton nor limited to the list: the manabase step below
+            # adds as many as the deck needs. Only their proportion is kept.
+            picked_basics[entry["name"]] = max(1, count)
+            seen.add(entry["key"])
+            continue
         count = 1 if spec.singleton else max(1, min(count, entry["qty"]))
         chosen.append({"entry": entry, "count": count})
         seen.add(entry["key"])
@@ -446,7 +464,12 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
             colors = [c for c in (selection.get("colors") or intent.get("colors")
                                   or _derive_colors([s["entry"]["card"] for s in spells]))
                       if c in _BASICS]
-        basics = _distribute_basics(colors, need, selection.get("basic_lands"))
+        # Ratio: the model's, else the basics the list itself holds.
+        listed = {e["name"]: e["qty"] for e in pool if _is_basic(e["card"])
+                  and set(scryfall.color_identity(e["card"])) <= set(colors)}
+        weights = (selection.get("basic_lands")
+                   or (picked_basics if source == "llm" else None) or listed)
+        basics = _distribute_basics(colors, need, weights, _BASIC_NAMES | set(listed))
     elif nonbasic_total > fill_size:
         spells = _trim(spells, nonbasic_total - fill_size)
 
@@ -473,6 +496,8 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
     for e in pool:
         if e["key"] == commander_key:
             continue  # the commander is shown on its own, not as a leftover
+        if spec.add_basics and _is_basic(e["card"]):
+            continue  # already part of the manabase, as many as needed
         leftover = e["qty"] - chosen_counts.get(e["key"], 0)
         if leftover > 0:
             sideboard.append({"name": e["name"], "image": scryfall.image(e["card"]),
@@ -517,6 +542,7 @@ def build_from_pool(pool_items, fmt: str, intent: dict, client: httpx.Client | N
             "pool_size": sum(e["qty"] for e in pool),
         },
         "invalid": invalid,
+        "unknown": unknown,
         "source": source,
         "deck_size": spec.deck_size,
         "bonus": None,
